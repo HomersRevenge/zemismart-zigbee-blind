@@ -54,6 +54,8 @@
  *                                  'Position report timeout' is now only an upper limit); direction follows the whole move so bounces don't flip it;
  *                                  the position sent right after a motor Stop is taken as the final position; one-off jumps to 0%/100% are ignored;
  *                                  ZM16B _TZE284_3mzb0sdz: DP3 is not a position, waits for the final DP8 position; added _TZE284_libht6ua fingerprint
+ * 3.6.1-hr2 (2026-12-25) [HomersRevenge] - setPosition()/setLevel() always send the command to the motor, even when the stored position is already within 1%
+ *                                  (a stale stored position made e.g. Alexa 0% do nothing)
  *
  *                                TODO: https://github.com/Koenkk/zigbee2mqtt/issues/17436#issuecomment-1537534974  - ZM25TQ calibration commands 
  *                                TODO: evaluate whether adding retries for setPos is possible : https://community.hubitat.com/t/release-zemismart-zigbee-blind-driver/67525/371?u=kkossev
@@ -64,7 +66,7 @@ import groovy.transform.Field
 import hubitat.zigbee.zcl.DataType
 
 private String textVersion() {
-    return '3.6.1-hr1 - 2026-12-19'
+    return '3.6.1-hr2 - 2026-12-25'
 }
 
 private String textCopyright() {
@@ -1302,14 +1304,9 @@ void setPosition(BigDecimal positionParam) {
     }
     state.target = position
     sendEvent(name: 'targetPosition', value: position, type: 'digital')
-    if (isWithinOne(position)) {
-        // Motor is off by one sometimes, so set it to desired value if within one
-        //    sendEvent(name: "position", value: position)
-        logDebug('setPosition: no need to move!')
-        updateWindowShadeArrived(position)
-        state.isTargetRcvd = false
-        return null
-    }
+    // The command is always sent: the stored position can be stale (e.g. the blind was moved while a report was missed),
+    // and skipping it made 'set to 0%' do nothing when the hub already thought the blind was at 0-1%.
+    // If the blind really is there already, the motor simply does not move and the report timeout settles the state.
     updateWindowShadeMoving(position)
     logDebug("setPosition: target is ${position}, currentPosition=${device.currentValue('position')}")
     if (invertPosition == true) {
