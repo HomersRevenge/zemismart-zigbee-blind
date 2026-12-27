@@ -1,0 +1,1753 @@
+/* groovylint-disable CompileStatic, CouldBeElvis, CouldBeSwitchStatement, DuplicateMapLiteral, DuplicateNumberLiteral, DuplicateStringLiteral, ImplicitClosureParameter, InsecureRandom, LineLength, MethodCount, MethodSize, PublicMethodsBeforeNonPublicMethods, SpaceAroundOperator, ThrowException, UnnecessaryGetter, UnnecessarySetter */
+/**
+ *    Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ *    in compliance with the License. You may obtain a copy of the License at:
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+ *    on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License
+ *    for the specific language governing permissions and limitations under the License.
+ *
+ * This DTH is coded based on iquix's tuya-window-shade DTH and these other files:
+ * https://github.com/iquix/Smartthings/blob/master/devicetypes/iquix/tuya-window-shade.src/tuya-window-shade.groovy
+ * https://raw.githubusercontent.com/shin4299/XiaomiSJ/master/devicetypes/shinjjang/zemismart-zigbee-blind.src/zemismart-zigbee-blind.groovy
+ * https://templates.blakadder.com/zemismart_YH002.html
+ * https://github.com/zigpy/zha-device-handlers/blob/f3302257fbb57f9f9f99ecbdffdd2e7862cc1fd7/zhaquirks/tuya/__init__.py#L846
+ *
+ * VERSION HISTORY
+ *
+ * 1.0.0 (2021-03-09) [Amos Yuen] - Initial Commit
+ * 2.0.0 (2021-03-09) [Amos Yuen] - Change tilt mode open()/close() commands to use set position to open/close all the way.; Rename pause() to stop(); Remove superfluous setDirection() setMode() functions
+ * 2.1.0 (2021-05-01) [Amos Yuen] - Add pushable button capability Add configurable close and open position thresholds
+ * 2.2.0 (2021-06-06) [Amos Yuen] - Add commands for stepping; Fix push command not sending zigbee commands
+ * 2.3.0 (2021-06-09) [Amos Yuen] - Add presence attribute to indicate whether device is responsive;
+ * 3.0.0 (2021-06-18) [Amos Yuen] - Support new window shade command startPositionChange(); Rename stop() to stopPositionChange(); Handle ack and set time zigbee messages
+ * 3.1.0 (2022-04-07) [kkossev]   - added new devices fingerprints; blind position reporting; Tuya time synchronization;
+ * 3.1.1 (2022-04-26) [kkossev]   - added more TS0601 fingerprints; atomicState bug fix; added invertPosition option; added 'SwitchLevel' capability (Alexa); added POSITION_UPDATE_TIMEOUT timer
+ * 3.1.2 (2022-04-30) [kkossev]   - added AdvancedOptions; positionReportTimeout as preference parameter; added Switch capability; commands Open/Close/Stop differ depending on the model/manufacturer
+ * 3.1.3 (2022-05-01) [kkossev]   - _TZE200_nueqqe6k and _TZE200_rddyvrci O/C/S commands correction; startPositionChange bug fix;
+ * 3.1.4 (2022-05-02) [kkossev]   - added 'target' state variable; handle mixedDP2reporting; Configure() loads default Advanced Options depending on model/manufacturer; added INFO logging; added importUrl:
+ * 3.1.5 (2022-05-02) [kkossev]   - _TZE200_rddyvrci O/C/S commands DP bug fix: added Refresh and Battery capabilities; mixedDP2reporting logic rewritten
+ * 3.1.6 (2022-05-13) [kkossev]   - _TZE200_gubdgai2 defaults fixed; 4 new models fingerprints and defaults added.
+ * 3.1.7 (2022-05-14) [kkossev]   - _TZE200_fzo2pocs ZM25TQ Tubular motor test; reversed O/S/C commands bug fix; added new option 'Substitute Open/Close with SetPosition command'
+ * 3.2.0 (2022-05-22) [kkossev]   - code moved to the new repository amosyuen/hubitat-zemismart-zigbee/; code cleanup
+ * 3.2.1 (2022-05-23) [Amos Yuen] - Fixed bug with parsing speed
+ * 3.2.2 (2022-05-26) [kkossev]   - _TZE200_zah67ekd and _TZE200_wmcdj3aq Open/Close/Stop commands fixes
+ * 3.2.3 (2022-09-22) [kkossev]   - _TZE200_zpzndjez inClusters correction; secure updateWindowShadeArrived() for null values;
+ * 3.2.4 (2022-12-02) [kkossev]   - added _TZE200_7eue9vhc ZM25RX-0.8/30; _TZE200_fdtjuw7u _TZE200_r0jdjrvi _TZE200_bqcqqjpb
+ * 3.2.5 (2022-12-12) [kkossev]   - _TZE200_fzo2pocs new device version fingerprint ; added _TZE200_udank5zs; secured code for missing 'windowShade' state; unscheduling of old periodic tasks; _TZE200_7eue9vhc not inverted
+ * 3.3.0 (2022-12-30) [kkossev]   - TS130F Curtain Modules support;  _TZE200_nhyj64w2 Touch Curtain Switch - moesCalibraion; ZM85 _TZE200_cf1sl3tj support, including calibration;
+ * 3.3.1 (2023-03-09) [kkossev]   - added _TZE200_hsgrhjpf
+ * 3.3.2 (2023-08-10) [kkossev]   - replaced some warnings with debug level logs; removed 'enable trace logging' and 'log Unexpected Messages' options;
+ * 3.3.3 (2023-10-20) [kkossev]   - _TZE200_zah67ekd checks; code reformatting;
+ * 3.3.4 (2023-12-13) [kkossev]   - added _TZE200_cxu0jkjk (AM02); _TZE200_nv6nxo0c
+ * 3.4.0 (2024-03-02) [kkossev]   - Groovy lint; added targetPosition attribute; minor bug fixes; added _TZE200_gaj531w3; POSITION_UPDATE_TIMEOUT default value changed to 15 seconds;
+ * 3.5.0 (2025-03-08) [kkossev]   - secured settings.mode and settings.direction for null values; added add checkDriverVersion(); added TS0601 _TZE284_myikb7qz; _TZE200_9p5xmj5r Hiladuo Motorized roller shade; Lidl _TZB000_42ha4rsc
+ *                                  added _TZE204_57hjqelq _TZE200_axgvo9jh _TZE200_zxxfv8wi _TZE204_lh3arisb _TZE200_eegnwoyw _TZE600_ogyg1y6b _TZE200_cpbo62rn _TZE200_libht6ua  _TZE200_zvo63cmo _TZE200_g5xqosu7 _TZE204_g5xqosu7 _TZE204_r0jdjrvi _TZE200_p2qzzazi _TZE200_clm4gdw4 _TZE200_2vfxweng _TZE204_2rvvqjoa _TZE200_zyrdrmno _TZE200_p6vz3wzt _TZE200_jhkttplm _TZE200_5nldle7w
+ *                                  hopefully fixed _TZE200_pw7mji0l setlevel position; added _TZE200_eevqq1uv ; added _TZE200_icka1clh AM43; added TS011F manufacturers _TZ3000_8h7wgocw _TZ3000_e3vhyirx _TZ3000_yruungrl _TZ3000_jwv3cwak _TZ3000_74hsp7qy _TZ3210_dwytrmda
+ * 3.5.1 (2025-03-11) [kkossev]   - TS0601 _TZE284_myikb7qz Tuya DPs updates - Tnx @dan18 (does it use ZM85 calibration commands?) ; added Ping() command; added Refresh() command; finally replaced Presence w/ healthCheck !
+ * 3.6.0 (2025-09-14) [kkossev]   - moved to https://github.com/HubitatCommunity/zemismart-zigbee-blind repository.
+ * 3.6.1 (2026-04-01) [kkossev]   - fixed importURL; added TS0601 _TZE284_3mzb0sdz ZM16B Tubular motor @pomonabill22
+ * 3.6.1-hr1 (2026-12-19) [HomersRevenge] - windowShade shows 'opening'/'closing' while the blind moves (also for the hand-held remote) and the correct
+ *                                  open/closed/partially open state when it stops; stop detection learns each motor's report interval (no timeout tuning,
+ *                                  'Position report timeout' is now only an upper limit); direction follows the whole move so bounces don't flip it;
+ *                                  the position sent right after a motor Stop is taken as the final position; one-off jumps to 0%/100% are ignored;
+ *                                  ZM16B _TZE284_3mzb0sdz: DP3 is not a position, waits for the final DP8 position; added _TZE284_libht6ua fingerprint
+ * 3.6.1-hr2 (2026-12-25) [HomersRevenge] - setPosition()/setLevel() always send the command to the motor, even when the stored position is already within 1%
+ *                                  (a stale stored position made e.g. Alexa 0% do nothing)
+ * 3.6.1-hr3-test1 (2026-12-27) [HomersRevenge] - TRIAL, ZM16B _TZE284_3mzb0sdz only: a DP1 open/close message that does not match a command just sent
+ *                                  from the hub must stand for 3 seconds before it is shown, and is dropped if the motor reports a stop or a position first
+ *                                  (false 'opening' during or after a close); DP1 replies to refresh/mode/direction messages are not treated as movement;
+ *                                  a motor Stop no longer shows the old stored position before the final one arrives; at least 30 s allowed for a move.
+ *                                  Fingerprints removed from this trial copy so that newly paired blinds do not pick it.
+ *
+ *                                TODO: https://github.com/Koenkk/zigbee2mqtt/issues/17436#issuecomment-1537534974  - ZM25TQ calibration commands 
+ *                                TODO: evaluate whether adding retries for setPos is possible : https://community.hubitat.com/t/release-zemismart-zigbee-blind-driver/67525/371?u=kkossev
+ */
+
+//import hubitat.helper.HexUtils
+import groovy.transform.Field
+import hubitat.zigbee.zcl.DataType
+
+private String textVersion() {
+    return '3.6.1-hr3-test1 - 2026-12-27'
+}
+
+private String textCopyright() {
+    return 'Copyright ©2021-2026\nAmos Yuen, kkossev, iquix, ShinJjang'
+}
+
+@Field static final Boolean _DEBUG = false
+
+metadata {
+    definition(name: 'ZemiSmart Zigbee Blind (Opening-Closing Test)', namespace: 'amosyuen', author: 'Amos Yuen', singleThreaded: true ) {
+        capability 'Actuator'
+        capability 'Configuration'
+        capability 'HealthCheck'        // finally, replaced the misused Presence capability starting from version 3.5.1
+        capability 'PushableButton'
+        capability 'WindowShade'
+        capability 'Switch'
+        capability 'SwitchLevel'
+        capability 'Battery'
+        capability 'Refresh'
+
+        attribute 'speed', 'number'
+        attribute 'targetPosition', 'number'
+        attribute 'healthStatus', 'enum', ['unknown', 'offline', 'online']
+        attribute 'rtt', 'number'
+
+        command 'configure', [[name: '*** will load all defaults! ***']]
+        command 'push',      [[name: 'button number*', type: 'NUMBER', description: '1: Open, 2: Close, 3: Stop, 4: Step Open, 5: Step Close']]
+        command 'stepClose', [[name: 'step',   type: 'NUMBER', description: 'Amount to change position towards close. Defaults to defaultStepAmount if not set.']]
+        command 'stepOpen',  [[name: 'step',   type: 'NUMBER', description: 'Amount to change position towards open. Defaults to defaultStepAmount if not set.']]
+        command 'setSpeed',  [[name: 'speed*', type: 'NUMBER', description: 'Motor speed (0 to 100). Values below 5 may not work.']]
+        command 'calibrate', [
+                [name:'cmd', type: 'ENUM', description: 'command', constraints: (settableParsMap.keySet() as List)],
+                [name:'val', type: 'STRING', description: 'preference parameter value', constraints: ['STRING']]
+        ]
+        command 'ping'
+
+        if (_DEBUG == true) {
+            command 'test', [[name: 'test', type: 'STRING', description: 'test']]
+        }
+        // defaults are :  open: 0, stop: 1,  close: 2
+    }
+
+    preferences {
+        input('enableInfoLog', 'bool', title: 'Enable descriptionText logging', required: true, defaultValue: true)
+        input('enableDebugLog', 'bool', title: 'Enable debug logging', required: true, defaultValue: false)
+        input('mode', 'enum', title: 'Mode',
+            description: '<li><b>lift</b> - motor moves until button pressed again</li>'
+                    + '<li><b>tilt</b> - pressing button < 1.5s, movement stops on release'
+                    + '; pressing button > 1.5s, motor moves until button pressed again</li>',
+            options: MODE_MAP, required: true, defaultValue: DEFAULT_MODE)
+        input('direction', 'enum', title: 'Direction', options: DIRECTION_MAP, required: true, defaultValue: DEFAULT_DIRECTION)
+        input('maxClosedPosition', 'number', title: 'Max Closed Position', description: 'The max position value that window shade state should be set to closed', required: true, defaultValue: 1)
+        input('minOpenPosition', 'number', title: 'Min Open Position', description: 'The min position value that window shade state should be set to open', required: true, defaultValue: 99)
+        input('defaultStepAmount', 'number', title: 'Default Step Amount', description: 'The default step amount', required: true, defaultValue: 10)
+        input('advancedOptions', 'bool', title: 'Show Advanced options', description: 'These advanced options should have been already set correctly for your device/model when device was Configred', required: true, defaultValue: false)
+        if (advancedOptions == true) {
+            input('invertPosition', 'bool', title: 'Invert position reporting', description: 'Some devices report the position 0..100 inverted', required: true, defaultValue: false)
+            input('mixedDP2reporting', 'bool', title: 'Ignore the first Position report',  description: 'Some devices report both the Target and the Current positions the same way', required: true, defaultValue: false)
+            input('substituteOpenClose', 'bool', title: 'Substitute Open/Close commands with SetPosition',  description: "Turn this option on if your motor does not work in 'lift' mode", required: true, defaultValue: false)
+            input('positionReportTimeout', 'number', title: 'Position report timeout, ms', description: 'The maximum time between position reports', required: true, defaultValue: POSITION_UPDATE_TIMEOUT)
+            input('forcedTS130F', 'bool', title: 'Force TS130F Model',  description: 'Force TS130F model if Data section shows endpointId: <b>F2</b>', required: true, defaultValue: false)
+            input name: 'healthCheckMethod', type: 'enum', title: '<b>Healthcheck Method</b>', options: HealthcheckMethodOpts.options, defaultValue: HealthcheckMethodOpts.defaultValue, required: true, description: 'Method to check device online/offline status.'
+            input name: 'healthCheckInterval', type: 'enum', title: '<b>Healthcheck Interval</b>', options: HealthcheckIntervalOpts.options, defaultValue: HealthcheckIntervalOpts.defaultValue, required: true, description: 'How often the hub will check the device health.<br>3 consecutive failures will result in status "offline"'
+        }
+    }
+}
+
+@Field final int DEFAULT_MODE = 1
+@Field final String MODE_TILT = '0'
+@Field final Map MODE_MAP = [1: 'lift', 0: 'tilt']
+@Field final Map MODE_MAP_REVERSE = MODE_MAP.collectEntries { [(it.value): it.key] }
+@Field final List MODES = MODE_MAP*.value
+@Field final int DEFAULT_DIRECTION = 0
+@Field final Map DIRECTION_MAP = [0: 'forward', 1: 'reverse']
+@Field final Map MOVING_MAP = [0: 'up/open', 1: 'stop', 2: 'down/close' ]
+@Field final Map DIRECTION_MAP_REVERSE = DIRECTION_MAP.collectEntries { [(it.value): it.key] }
+@Field final List DIRECTIONS = DIRECTION_MAP*.value
+@Field final int CHECK_FOR_RESPONSE_INTERVAL_SECONDS = 60
+@Field final int HEARTBEAT_INTERVAL_SECONDS = 4000           // a little more than 1 hour
+@Field final int POSITION_UPDATE_TIMEOUT = 15000             //  in milliseconds
+@Field final int INVALID_POSITION = -1
+@Field final int MIN_STEP = 10
+@Field static final Integer COMMAND_TIMEOUT = 10             // timeout time in seconds
+@Field static final Integer MAX_PING_MILISECONDS = 10000     // rtt more than 10 seconds will be ignored
+@Field static final int PING_ATTR_ID = 0x01
+@Field static final Integer PRESENCE_COUNT_THRESHOLD = 3     // missing 3 checks will set the device healthStatus to offline
+@Field static final Map HealthcheckMethodOpts = [            // used by healthCheckMethod
+    defaultValue: 1, options: [0: 'Disabled', 1: 'Activity check', 2: 'Periodic polling']
+]
+@Field static final Map HealthcheckIntervalOpts = [          // used by healthCheckInterval
+    defaultValue: 240, options: [2: 'Every 2 Mins', 10: 'Every 10 Mins', 30: 'Every 30 Mins', 60: 'Every 1 Hour', 240: 'Every 4 Hours', 720: 'Every 12 Hours']
+]
+
+@Field final int tuyaMovingState =     0xf000                //   type: enum8
+@Field final int tuyaCalibration =     0xf001                //   type: enum8
+@Field final int tuyaMotorReversal =   0xf002                //   type: enum8
+@Field final int moesCalibrationTime = 0xf003                //   type: uint16
+@Field final Map ZM85EL_MODE = [0: 'morning', 1: 'night']    //   DP=4; enum
+@Field final Map ZM85EL_SITUATION_SET = [0: 'fully_open', 1: 'fully_close']    // DP=11; enum
+@Field final Map ZM85EL_BORDER = [0: 'up', 1: 'down', 2: 'up_delete', 3: 'down_delete', 4: 'remove_top_bottom']    // DP=16; enum
+@Field final Map ZM85EL_CLICK_CONTROL = [0: 'up', 1: 'down']    // DP=20; enum
+
+String getModel()  { return settings?.forcedTS130F == true ? 'TS130F' : device.getDataValue('model') }
+boolean isTS130F() { return getModel() == 'TS130F' }
+boolean isZM85EL() { return device.getDataValue('manufacturer') in ['_TZE200_cf1sl3tj'] }
+boolean isAM43()   { return device.getDataValue('manufacturer') in ['_TZE200_zah67ekd', '_TZE200_icka1clh'] }
+boolean isAM02()   { return device.getDataValue('manufacturer') in ['_TZE200_iossyxra', '_TZE200_cxu0jkjk'] }
+
+boolean isCurtainMotor() {
+    String manufacturer = device.getDataValue('manufacturer')
+    return manufacturer in ['_TYST11_cowvfni3', '_TZE200_cowvfni3', '_TYST11_cowvfr']
+}
+
+boolean isPlantationShutter() { return device.getDataValue('manufacturer') in ['_TZE284_myikb7qz'] }
+boolean isZM16B() { return device.getDataValue('manufacturer') in ['_TZE284_3mzb0sdz'] }
+
+boolean isMoesCoverSwitch() { return device.getDataValue('manufacturer') in ['_TZE200_nhyj64w2'] }
+
+// Open - default 0x00
+int getDpCommandOpen() {
+    String manufacturer = device.getDataValue('manufacturer')
+    if (manufacturer in ['_TZE200_rddyvrci', '_TZE200_cowvfni3', '_TYST11_cowvfni3']) {
+        return DP_COMMAND_CLOSE //0x02
+    }
+    return DP_COMMAND_OPEN //0x00
+}
+
+// Stop - default 0x01
+int getDpCommandStop() {
+    String manufacturer = device.getDataValue('manufacturer')
+    if (manufacturer in ['_TZE200_nueqqe6k'] || isTS130F()) {
+        return DP_COMMAND_CLOSE //0x02
+    }
+    else if (manufacturer in ['_TZE200_rddyvrci']) {
+        return DP_COMMAND_OPEN //0x00
+    }
+    return DP_COMMAND_STOP //0x01
+}
+
+// Close - default 0x02
+int getDpCommandClose() {
+    String manufacturer = device.getDataValue('manufacturer')
+    if (manufacturer in ['_TZE200_nueqqe6k', '_TZE200_rddyvrci'] || isTS130F()) {
+        return DP_COMMAND_STOP //0x01
+    }
+    else if (manufacturer in ['_TZE200_cowvfni3', '_TYST11_cowvfni3']) {
+        return DP_COMMAND_OPEN //0x00
+    }
+    return DP_COMMAND_CLOSE //0x02
+}
+
+boolean isMixedDP2reporting() {
+    return (device.getDataValue('manufacturer') in ['_TZE200_xuzcvlku', '_TZE200_nueqqe6k', '_TZE200_5sbebbzs', '_TZE200_gubdgai2'])
+}
+
+boolean isInvertedPositionReporting() {
+    return (device.getDataValue('manufacturer') in ['_TZE200_xuzcvlku', '_TZE200_nueqqe6k', '_TZE200_5sbebbzs', '_TZE200_gubdgai2', '_TZE200_fzo2pocs', '_TZE200_wmcdj3aq', '_TZE200_nogaemzt', '_TZE200_xaabybja', '_TZE200_yenbr4om', '_TZE200_zpzndjez',
+                         '_TZE200_zuz7f94z', '_TZE200_rmymn92d', '_TZE200_udank5zs'])
+}
+
+boolean isZM25TQ() { return device.getDataValue('manufacturer') in ['_TZE200_fzo2pocs', '_TZE200_udank5zs'] }
+
+boolean isOpenCloseSubstituted() { return device.getDataValue('manufacturer') in ['_TZE200_rddyvrci', '_TZE200_fzo2pocs', '_TZE200_udank5zs', '_TZE200_68nvbio9', '_TZE200_9p5xmj5r', '_TZE200_pw7mji0l'] }
+
+int getPositionReportTimeout() { return isZM85EL() ? 15000 : POSITION_UPDATE_TIMEOUT }
+
+//
+// Life Cycle
+//
+
+void installed() {
+    configure()
+}
+
+void checkHealthStatusConfiguration() {
+    final int healthMethod = (settings.healthCheckMethod as Integer) ?: 0
+    if (healthMethod == 1 || healthMethod == 2) {                            //    [0: 'Disabled', 1: 'Activity check', 2: 'Periodic polling']
+        // schedule the periodic timer
+        final int interval = (settings.healthCheckInterval as Integer) ?: 0
+        if (interval > 0) {
+            log.info "scheduling health check every ${interval} minutes by ${HealthcheckMethodOpts.options[healthCheckMethod as int]} method"
+            scheduleDeviceHealthCheck(interval, healthMethod)
+        }
+    }
+    else {
+        unScheduleDeviceHealthCheck()        // unschedule the periodic job, depending on the healthMethod
+        log.info 'Health Check is disabled!'
+    }
+    if (device.currentValue('presence') != null) {
+        device.deleteCurrentState('presence')   // deprecated!
+    }
+    if (device.currentValue('healthStatus') == null) {
+        sendHealthStatusEvent('unknown')
+    }
+}
+
+// This method is called when the preferences of a device are updated.
+void updated() {
+    configure(fullInit = false) // calls unschedule() !
+    logDebug("updated ${device.displayName} model=${getModel()} manufacturer=${device.getDataValue('manufacturer')}")
+    // added 2025/03/10
+    checkDriverVersion()
+    if (settings.enableDebugLog) {
+        runIn(86400, 'logsOff')
+    }
+    checkHealthStatusConfiguration()
+}
+
+// version	3.4.1 - 2025-03-08 12:24 PM
+void checkDriverVersion() {
+    if (state.driverVersion == null || textVersion() != state.driverVersion) {
+        logDebug "checkDriverVersion: updating the settings from the current driver version ${state.driverVersion} to the new version ${textVersion()}"
+        logInfo "Updated to version ${textVersion()}"
+        state.driverVersion = textVersion()
+        if (state.version != null) { state.remove('version') }
+        state.remove('waitingForResponseSinceMillis')
+        configure(fullInit = false) 
+        checkHealthStatusConfiguration()
+    }
+}
+
+
+void configure(boolean fullInit = true) {
+    state.copyright = textCopyright()
+
+    if (state.target == null || state.target < INVALID_POSITION || state.target > 100) { state.target = INVALID_POSITION }
+    state.isTargetRcvd = false
+
+    sendEvent(name: 'numberOfButtons', value: 5, type: 'digital')
+    sendEvent(name: 'targetPosition', value: 50, type: 'digital')
+    unschedule()    // added 2022/12/10
+    state.remove('motorHint')       // its timer has just been removed
+    state.remove('motorHintMs')
+
+    // Must run async otherwise, one will block the other
+    runIn(1, 'setMode')
+    runIn(2, 'setDirection')
+
+    if (settings.enableInfoLog == null || fullInit == true) { device.updateSetting('enableInfoLog', [value: true, type: 'bool'])  }
+    if (settings.enableDebugLog == null || fullInit == true) { device.updateSetting('enableDebugLog', [value: false, type: 'bool']) }
+    if (settings.advancedOptions == null || fullInit == true) { device.updateSetting('advancedOptions', [value: false, type: 'bool']) }
+
+    // Reset the Advanced Options parameters to their default values depending on the model/manufacturer
+    if (settings.mode == null || fullInit == true) { device.updateSetting('mode', [value: DEFAULT_MODE.toString(), type: 'enum']) }
+    if (settings.direction == null || fullInit == true) { device.updateSetting('direction', [value: DEFAULT_DIRECTION.toString(), type: 'enum']) }
+    if (settings.mixedDP2reporting == null || fullInit == true) { device.updateSetting('mixedDP2reporting', [value: isMixedDP2reporting(), type: 'bool']) }
+    if (settings.invertPosition == null || fullInit == true) { device.updateSetting('invertPosition', [value: isInvertedPositionReporting(), type: 'bool']) }
+    if (settings.substituteOpenClose == null || fullInit == true) { device.updateSetting('substituteOpenClose', [value: isOpenCloseSubstituted(), type: 'bool']) }
+    if (settings.positionReportTimeout == null || fullInit == true) { device.updateSetting('positionReportTimeout', [value: getPositionReportTimeout(), type: 'number']) }
+    if (settings.maxClosedPosition == null || fullInit == true) { device.updateSetting('maxClosedPosition', [value: 1, type: 'number']) }
+    if (settings.minOpenPosition == null || fullInit == true) { device.updateSetting('minOpenPosition', [value: 99, type: 'number']) }
+    if (settings.forcedTS130F == null || fullInit == true) { device.updateSetting('forcedTS130F', [value: false, type: 'bool']) }
+    if (fullInit || settings?.healthCheckMethod == null) { device.updateSetting('healthCheckMethod', [value: HealthcheckMethodOpts.defaultValue.toString(), type: 'enum']) }
+    if (fullInit || settings?.healthCheckInterval == null) { device.updateSetting('healthCheckInterval', [value: HealthcheckIntervalOpts.defaultValue.toString(), type: 'enum']) }
+
+    if (isZM85EL()) {
+        logDebug "isZM85EL() = ${isZM85EL()}"
+    }
+
+    if (settings?.maxClosedPosition < 0 || settings?.maxClosedPosition > 100) {
+        /* groovylint-disable-next-line ThrowException */
+        throw new Exception("Invalid maxClosedPosition \"${maxClosedPosition}\" should be between"
+            + ' 0 and 100 inclusive.')
+    }
+    if (settings?.minOpenPosition < 0 || settings?.minOpenPosition > 100) {
+        /* groovylint-disable-next-line ThrowException */
+        throw new Exception("Invalid minOpenPosition \"${minOpenPosition}\" should be between 0"
+            + ' and 100 inclusive.')
+    }
+    if (settings?.maxClosedPosition >= settings?.minOpenPosition) {
+        /* groovylint-disable-next-line ThrowException */
+        throw new Exception("maxClosedPosition \"${minOpenPosition}\" must be less than"
+            + " minOpenPosition \"${minOpenPosition}\".")
+    }
+
+    logInfo("${device.displayName} configured : model=${getModel()} manufacturer=${device.getDataValue('manufacturer')}")
+    logDebug(" fullInit=${fullInit} invertPosition=${settings.invertPosition}, positionReportTimeout=${positionReportTimeout}, mixedDP2reporting=${settings.mixedDP2reporting}, substituteOpenClose=${settings.substituteOpenClose}")
+}
+
+void setDirection() {
+    try {
+        int directionValue = (settings?.direction ?: DEFAULT_DIRECTION) as int
+        logDebug("setDirection: directionText=${DIRECTION_MAP[directionValue]}, directionValue=${directionValue}")
+        int dpDirection = isZM16B() ? DP_ID_ZM16B_DIRECTION : DP_ID_DIRECTION
+        noteMotorQuery()
+        sendTuyaCommand(dpDirection, DP_TYPE_ENUM, directionValue, 2)
+        return
+    }
+    catch (Exception e) {
+        logWarn("setDirection: ${e}")
+        device.removeSetting("direction")
+        device.updateSetting('direction', [value: DEFAULT_DIRECTION.toString(), type: 'enum'])
+    }
+}
+
+void setMode() {
+    if (settings?.mode != null) {
+        int modeValue = (settings?.mode ?: DEFAULT_MODE) as int
+        logDebug("setMode: modeText=${MODE_MAP[modeValue]}, modeValue=${modeValue}")
+        noteMotorQuery()
+        sendTuyaCommand(DP_ID_MODE, DP_TYPE_ENUM, modeValue, 2)
+    }
+    else {
+        logWarn "setMode: mode was null"
+        device.updateSetting('mode', [value: DEFAULT_MODE.toString(), type: 'enum'])
+    }
+}
+
+//
+// Messages
+//
+
+@Field final int CLUSTER_TUYA = 0xEF00
+
+@Field final int ZIGBEE_COMMAND_SET_DATA = 0x00
+@Field final int ZIGBEE_COMMAND_REPORTING = 0x01
+@Field final int ZIGBEE_COMMAND_SET_DATA_RESPONSE = 0x02
+@Field final int ZIGBEE_COMMAND_ACK = 0x0B
+@Field final int ZIGBEE_COMMAND_SET_TIME = 0x24
+
+@Field final int DP_ID_COMMAND = 0x01
+@Field final int DP_ID_TARGET_POSITION = 0x02
+@Field final int DP_ID_CURRENT_POSITION = 0x03
+@Field final int DP_ID_DIRECTION = 0x05
+@Field final int DP_ID_COMMAND_REMOTE = 0x07
+@Field final int DP_ID_ZM16B_CURRENT_POSITION = 0x08
+@Field final int DP_ID_ZM16B_TARGET_POSITION = 0x09
+@Field final int DP_ID_ZM16B_DIRECTION = 0x0B
+@Field final int DP_ID_MODE = 0x65
+@Field final int DP_ID_SPEED = 0x69
+@Field final int DP_ID_BATTERY = 0x0D
+
+@Field final int DP_TYPE_BOOL = 0x01
+@Field final int DP_TYPE_VALUE = 0x02
+@Field final int DP_TYPE_ENUM = 0x04
+
+@Field final int DP_COMMAND_OPEN = 0x00
+@Field final int DP_COMMAND_STOP = 0x01
+@Field final int DP_COMMAND_CLOSE = 0x02
+@Field final int DP_COMMAND_CONTINUE = 0x03
+@Field final int DP_COMMAND_LIFTPERCENT = 0x05
+@Field final int DP_COMMAND_CUSTOM = 0x06
+
+void parse(String description) {
+    checkDriverVersion()    // added 03/08/2025
+    if (state.stats != null) { state.stats?.rxCtr= (state.stats?.rxCtr ?: 0) + 1 } else { state.stats = [:] }  // updateRxStats(state) // +1 ms
+    if (state.lastRx != null) { state.lastRx?.timeStamp = unix2formattedDate(now()) } else { state.lastRx = [:] }
+    unscheduleCommandTimeoutCheck()
+    setHealthStatusOnline()             // updatePresence(true) // depricated! replaced with healthCheckMethod
+
+    if (description == null || (!description.startsWith('catchall:') && !description.startsWith('read attr -'))) {
+        logWarn "parse: Unhandled description=${description}"
+        return null
+    }
+    final Map descMap = zigbee.parseDescriptionAsMap(description)
+    if (descMap.clusterInt != CLUSTER_TUYA) {
+        parseNonTuyaMessage(descMap)
+        return null
+    }
+    final int command = zigbee.convertHexToInt(descMap.command)
+    switch (command) {
+        case ZIGBEE_COMMAND_SET_DATA_RESPONSE: // 0x02
+        case ZIGBEE_COMMAND_REPORTING : // 0x01
+            if (!descMap?.data || descMap.data.size() < 7) {
+                logWarn "parse: Invalid data size for SET_DATA_RESPONSE descMap=${descMap}"
+                return null
+            }
+            parseSetDataResponse(descMap)
+            break
+        case ZIGBEE_COMMAND_ACK: // 0x0B
+            if (!descMap?.data || descMap.data.size() < 2) {
+                logWarn "parse: Invalid data size for ACK descMap=${descMap}"
+                return null
+            }
+            logDebug "parse: ACK command=${descMap.data[0]}"
+            break
+        case 0x10 : // TUYA_MCU_VERSION_REQ
+            logDebug "Tuya MCU Version Request : ${descMap?.data}"
+            break
+        case 0x11 : // TUYA_MCU_VERSION_RSP
+            logDebug "Tuya MCU Version Respinse : ${descMap?.data}"
+            break
+        case ZIGBEE_COMMAND_SET_TIME: // 0x24
+            processTuyaSetTime()
+            break
+        default:
+            logWarn "parse: Unhandled command=${command} descMap=${descMap}"
+            break
+    }
+}
+
+void parseNonTuyaMessage(final Map descMap) {
+    if (descMap == null) {
+        return
+    }
+    if (descMap.cluster == '0000' && descMap.attrId == '0001') {
+        if (state.states?.isPing ?: false) {
+            handlePingResponse()
+        }
+        else {
+            logDebug "Tuya check-in message (attribute ${descMap.attrId} reported: ${descMap.value})"
+        }
+        return
+    }
+    else if (descMap?.clusterId == '0102' || descMap?.cluster == '0102') {
+        // windowCovering standard cluster
+        logDebug "windowCovering standard cluster descMap=${descMap}"
+        if (descMap?.command == '01' || descMap?.command == '0A') {     //read attribute response or reportResponse
+            if (descMap?.data != null &&  descMap?.data[2] == '86') {
+                logWarn "read attribute response: unsupported cluster ${descMap?.clusterId} attribute ${descMap.data[1] + descMap.data[0]} (status ${descMap.data[2]})"
+            }
+            else {
+                if (descMap?.attrId == '0008') {
+                    int dataValue = zigbee.convertHexToInt(descMap?.value)
+                    logInfo "WindowCovering cluster ${descMap?.cluster} attribute CurrentPositionLiftPercentage ${descMap?.attrId} value : ${dataValue}"
+                    restartPositionReportTimeout()
+                    if (updateWindowShadeFromReport(dataValue)) {
+                        updatePosition(dataValue)
+                    }
+                }
+                else if (descMap?.attrId == 'F000') {
+                    int val = zigbee.convertHexToInt(descMap?.value)
+                    logInfo "WindowCovering cluster ${descMap?.cluster} attribute PositionState ${descMap?.attrId} value : ${val} - <b>${MOVING_MAP[val]}</b>"
+                    // TODO !
+                }
+                else if (descMap?.attrId == 'F001') {
+                    logInfo "WindowCovering cluster ${descMap?.cluster} attribute UpDownConfirm ${descMap?.attrId} value : ${zigbee.convertHexToInt(descMap?.value)}"
+                    // TODO !
+                }
+                else if (descMap?.attrId == 'F002') {
+                    logInfo "WindowCovering cluster ${descMap?.cluster} attribute ControlBack ${descMap?.attrId} value : ${zigbee.convertHexToInt(descMap?.value)}"
+                    // TODO !
+                }
+                else if (descMap?.attrId == 'F003') {
+                    logInfo "WindowCovering cluster ${descMap?.cluster} attribute ScheduleTime ${descMap?.attrId} value : ${zigbee.convertHexToInt(descMap?.value)}"
+                    // TODO!
+                }
+                else {
+                    logInfo "read attribute response: cluster ${descMap?.cluster} attribute ${descMap?.attrId} value : ${zigbee.convertHexToInt(descMap?.value)}"
+                }
+            }
+        }
+        else if (descMap?.command == '04') {    //write attribute response
+            if (descMap.data[0] == '86') {
+                logWarn "writeAttributeResponse: unsupported cluster ${descMap?.clusterId} attribute ${descMap.data[2] + descMap.data[1]} (status ${descMap.data[0]})"
+            }
+            else {
+                logInfo "writeAttributeResponse: cluster ${descMap?.clusterId} <b>OK</b> (data : ${descMap.data})"
+            }
+        }
+        else if (descMap?.command == '0B') {    // ZCL Command Response
+            logDebug "ZCL Default Response to command ${descMap.data[0]} for cluster:${descMap.clusterId} , data=${descMap.data} (Status: ${descMap.data[1] == '00' ? 'Success' : '<b>Failure</b>'})"
+        }
+        else {
+            logWarn "windowCovering unprocessed command ${descMap?.command}"
+        }
+    }
+    else if ((descMap?.clusterId == '0006' || descMap?.cluster == '0006') && descMap?.attrId == '8001' && descMap?.command in ['01', '0A']) {
+        logInfo "OnOff cluster ${descMap?.cluster} attribute IndicatorMode ${descMap?.attrId} value : ${zigbee.convertHexToInt(descMap?.value)}"
+    }
+    else if ((descMap?.clusterId == '0013' || descMap?.cluster == '0013') && descMap?.profileId == '0000') {
+        logDebug "ZDO cluster ${descMap?.clusterId} device announcement Device network ID: ${descMap.data[2]}${descMap.data[1]}, Capability Information: ${descMap.data[11]}"
+    }
+    else {
+        logDebug "parse: Not a Tuya Message descMap=${descMap}"
+    }
+}
+
+/*
+ * Data (sending and receiving) generally have this format:
+ * [2 bytes] (packet id)
+ * [1 byte] (dp ID)
+ * [1 byte] (dp type)
+ * [2 bytes] (fnCmd length in bytes)
+ * [variable bytes] (fnCmd)
+ *
+ * https://developer.tuya.com/en/docs/iot-device-dev/zigbee-curtain-switch-access-standard?id=K9ik6zvra3twv
+ */
+void parseSetDataResponse(final Map descMap) {
+    logDebug "parse: descMap=${descMap}"
+    /* groovylint-disable-next-line NoDef, VariableTypeRequired */
+    def data = descMap.data
+    int dp = zigbee.convertHexToInt(data[2])
+    int dataValue = zigbee.convertHexToInt(data[6..-1].join())
+    logDebug "motor message DP${dp} = ${dataValue}"
+    switch (dp) {
+        case 0x01 :      // DP_ID_COMMAND
+            if (dataValue == getDpCommandOpen()) {        // OPEN - typically 0x00
+                logDebug("parse (01): opening (DP=1, data=${dataValue})")
+                if (isZM16B()) {
+                    handleMotorHint('opening')
+                }
+                else {
+                    updateWindowShadeOpening()
+                    restartStopDetectionFromMotor()
+                }
+            }
+            else if (dataValue == getDpCommandStop()) {    // STOP - typically 0x01
+                logDebug("parse (01): stopping (DP=1, data=${dataValue})")
+                state.stopPendingMs = now()         // the motor usually sends its final position right after this
+                cancelMotorHint('the motor reported a stop')
+                if (!isZM16B()) {                   // ZM16B: the stored position is still the one from before the move, so wait for the final one
+                    updateWindowShadeArrived((device.currentValue('position', true) ?: 0) as int)
+                }
+                scheduleStopDetection(3000L)        // if no final position comes, keep the state shown now
+            }
+            else if (dataValue == getDpCommandClose()) {   // CLOSE - typically 0x02
+                logDebug("parse (01): closing (DP=1, data=${dataValue})")
+                if (isZM16B()) {
+                    handleMotorHint('closing')
+                }
+                else {
+                    updateWindowShadeClosing()
+                    restartStopDetectionFromMotor()
+                }
+            }
+            else if (dataValue == DP_COMMAND_CONTINUE) {   // CONTINUE - 0x03
+                logDebug("parse (01): continuing (DP=1, data=${dataValue})")
+            }
+            else {
+                logWarn "parse (01): Unexpected DP_ID_COMMAND dataValue=${dataValue}"
+            }
+            break
+
+        case 0x02 :     // DP_ID_TARGET_POSITION:   // for M515EGBZTN blinds models - this is ALSO the actual/current position !
+            if (dataValue >= 0 && dataValue <= 100) {
+                if (invertPosition == true) {
+                    dataValue = 100 - dataValue
+                }
+                restartStopDetectionFromMotor()
+                if (settings?.mixedDP2reporting == true) {
+                    if (state.isTargetRcvd == false) {        // only for setPosition commands; Open and Close do not report the target pos!
+                        if (dataValue == state.target) {
+                            logDebug("parse (02): received target ${dataValue} from mixedDP2reporting device")
+                        }
+                        else {
+                            logWarn "parse (02): received target ${dataValue} from mixedDP2reporting device, <b>set target was ${state.target}</b>"
+                        }
+                        state.isTargetRcvd = true
+                    }
+                    else {
+                        logDebug "parse (02): reveived current position ${dataValue} from mixedDP2reporting device"
+                        logDebug("parse (02): moved to position ${dataValue}")
+                        if (updateWindowShadeFromReport(dataValue)) {
+                            updatePosition(dataValue)
+                        }
+                    }
+                }
+                else {                                        // for all other models - this is the Target position
+                    logDebug("parse (02): received target ${dataValue}")
+                    state.isTargetRcvd = true
+                    sendEvent(name: 'targetPosition', value: dataValue, type: 'physical')
+                }
+            }
+            else {
+                logWarn "parse (02): Unexpected DP_ID_TARGET_POSITION dataValue=${dataValue}"
+            }
+            break
+
+        case 0x03 :     // DP_ID_CURRENT_POSITION:  Current Position or Moes Cover Calibration
+            if (isZM16B()) {
+                logDebug("parse (03): ZM16B DP3 = ${dataValue} (not a position; the position is DP8)")
+            }
+            else if (isMoesCoverSwitch()) {
+                logDebug("parse (03): Moes Cover Calibration DP ${dp} value = ${dataValue}")
+            }
+            else {      // all other models - this is the Current position
+                if (dataValue >= 0 && dataValue <= 100) {
+                    if (invertPosition == true) {
+                        dataValue = 100 - dataValue
+                    }
+                    logDebug("parse (03): arrived at position ${dataValue}")    // for AM43 and ZM85 this is received just once, when arrived at the destination point!
+                    if (isZM85EL()) {
+                        stopPositionReportTimeout()
+                    }
+                    else { // TODO - same filtering for AM43 !
+                        restartPositionReportTimeout()
+                    }
+                    if (updateWindowShadeFromReport(dataValue)) {
+                        updatePosition(dataValue)
+                    }
+                } else {
+                    logWarn "parse (03): Unexpected DP_ID_CURRENT_POSITION dataValue=${dataValue}"
+                }
+            }
+            break
+        case 0x04 :     // working mode {“range”:[“morning”,“night”],“type”:“enum”}
+            logDebug("parse (04): isZM85EL=${isZM85EL()} mode = ${ZM85EL_MODE[dataValue as int]} (value = ${dataValue})")
+            break
+
+        case 0x05 :     //DP_ID_DIRECTION:  Motor Direction (0-forward 1-backward), enum
+            String directionText = DIRECTION_MAP[dataValue]
+            if (directionText != null) {
+                logDebug("parse (05): Motor Direction=${directionText}")
+                updateDirection(dataValue)
+            } else {
+                logWarn "parse (05): Unexpected DP_ID_DIRECTION dataValue=${dataValue}"
+            }
+            break
+
+        case 0x06:      // 0x06: Arrived at destination (with fncmd==0)
+            logDebug "parse (06): Arrived at destination (dataValue==${dataValue})"
+            break
+
+        case 0x07 :     //DP_ID_COMMAND_REMOTE: Remote Command / work_state  (or Moes Curtain switch Backlight?)
+            if (isMoesCoverSwitch()) {
+                logDebug("parse (07): Moes Curtain switch Backlight DP ${dp} value = ${dataValue}")
+            }
+            else if (isZM85EL()) {
+                logDebug("parse (07): moving from ZM85 up/down keys (data=${dataValue})")
+                updateWindowShadeUndefined()
+            }
+            else {
+                if (dataValue == 0) {
+                    // _TZE200_68nvbio9 sends 0x00 on both open and close commands from the remote! :(
+                    logDebug("parse (07): movement command from remote (data=${descMap.data} dataValue=${dataValue})")
+                    // we do not know in which direction the motor is moving ..
+                    sendEvent(name:'windowShade', value: 'moving', type: 'physical')
+                    sendEvent(name:'targetPosition', value: '?', type: 'digital')
+                    state.target = INVALID_POSITION     // target unknown for remote moves; arrival is found from the limits or the report timeout
+                    logInfo "movement command from remote (${dataValue})"
+                    //updateWindowShadeOpening()
+                } /*else if (dataValue == 1) {
+                    logDebug("parse (07): closing from remote (data=${descMap.data} dataValue=${dataValue})")
+                    updateWindowShadeClosing()
+                } */else {
+                    logWarn "parse (07): Unexpected DP_ID_COMMAND_REMOTE (data=${descMap.data} dataValue=${dataValue})"
+                }
+                restartStopDetectionFromMotor()
+            }
+            break
+        case 0x08:      // also, for unknown curtain motors : Countdown  {“range”:[“cancel”,“1h”,“2h”,“3h”,“4h”],“type”:“enum”}
+            if (isZM16B()) {
+                if (dataValue >= 0 && dataValue <= 100) {
+                    if (invertPosition == true) {
+                        dataValue = 100 - dataValue
+                    }
+                    logDebug("parse (08): ZM16B current position=${dataValue}")
+                    cancelMotorHint('the motor reported its position')
+                    restartPositionReportTimeout()
+                    if (updateWindowShadeFromReport(dataValue)) {
+                        updatePosition(dataValue)
+                    }
+                }
+                else {
+                    logWarn "parse (08): Unexpected ZM16B current position value=${dataValue}"
+                }
+            }
+            else {
+                logDebug("parse (08): Moes motor reversal DP ${dp} value = ${dataValue}")    // isMoesCoverSwitch()
+            }
+            break
+
+        case 0x09:      // for unknown curtain motors : Left time (Display the remaining time of the countdown) {“unit”:“s”,“min”:0,“max”:86400,“scale”:0,“step”:1,“type” :“value”}
+            if (isZM16B()) {
+                if (dataValue >= 0 && dataValue <= 100) {
+                    if (invertPosition == true) {
+                        dataValue = 100 - dataValue
+                    }
+                    logDebug("parse (09): ZM16B target position=${dataValue}")
+                    restartPositionReportTimeout()
+                    state.isTargetRcvd = true
+                    sendEvent(name: 'targetPosition', value: dataValue, type: 'physical')
+                }
+                else {
+                    logWarn "parse (09): Unexpected ZM16B target position value=${dataValue}"
+                }
+            }
+            else {
+                logDebug("parse (09): Moes motor reversal DP ${dp} value = ${dataValue}")
+            }
+            break
+
+        case 0x0A:      // (10) "Total Time" 0..120000 milliseconds (2 minutes) plantation shutter
+            logDebug("parse (10): Total Time (DP ${dp}) value = ${dataValue} ms")   
+            break
+
+        case 0x0B :     // (11) situation_set - enum ["fully_open", "fully_close"]
+            if (isZM16B()) {
+                String directionText = DIRECTION_MAP[dataValue]
+                if (directionText != null) {
+                    logDebug("parse (11): ZM16B Motor Direction=${directionText}")
+                    updateDirection(dataValue)
+                }
+                else {
+                    logWarn "parse (11): Unexpected ZM16B motor direction value=${dataValue}"
+                }
+            }
+            else {
+                logDebug("parse (11): isZM85EL=${isZM85EL()} isPlantationShutter=${isPlantationShutter()} ->  situation_set = ${ZM85EL_SITUATION_SET[dataValue as int]} (value = ${dataValue})")
+            }
+            break
+
+        case 0x0C :     // (12) fault -     Bitmap
+            logDebug("parse (12): fault code (DP ${dp}) value = ${dataValue}")
+            break
+
+        case 0x0D :     // (13) DP_ID_BATTERY:  Battery
+            if (dataValue >= 0 && dataValue <= 100) {
+                logDebug("parse (13): battery=${dataValue}")
+                updateBattery(dataValue)
+            } else {
+                logWarn "parse (13): Unexpected DP_ID_BATTERY dataValue=${dataValue}"
+            }
+            break
+
+        case 0x0E :     // (14) indicator light status for Moes Curtain switch ? {“range”:[“relay”,“pos”,“none”],“type”:“enum”}
+            logDebug  "parse (14): indicator light status for Moes Curtain switch value = ${dataValue}"
+            break
+
+        case 0x10 :     // (16) ZM85EL_BORDER
+            if (isZM16B()) {
+                logDebug("parse (16): ZM16B BORDER = ${ZM85EL_BORDER[dataValue as int]} (value = ${dataValue})")
+            }
+            else {
+                logDebug("parse (16): isZM85EL=${isZM85EL()} isPlantationShutter=${isPlantationShutter()} -> BORDER = ${ZM85EL_BORDER[dataValue as int]} (value = ${dataValue})")
+            }
+            break
+
+        case 0x13 :     // (19) position_best - Integer    (0..100)
+            logDebug("parse (19): position_best (DP ${dp}) value = ${dataValue}")
+            break
+
+        case 0x14 :     // (20) click_control (2)    Enum     ["up", "down"]
+            logDebug("parse (20): isZM85EL=${isZM85EL()} click_control = ${ZM85EL_CLICK_CONTROL[dataValue as int]} (value = ${dataValue})")
+            break
+
+        case 0x65 :     // (101) DP_ID_MODE:    //  enum 0: tilt , 1: lift
+            if (isPlantationShutter()) {
+                logDebug("parse (101): Plantation Shutter Child Lock =${dataValue}")
+            }
+            else {
+                String modeText = MODE_MAP[dataValue]
+                if (modeText != null) {
+                    logDebug("parse (101): mode=${modeText}")
+                    updateMode(dataValue)
+                } else {
+                    logWarn "parse: Unexpected DP_ID_MODE dataValue=${dataValue}"
+                }
+            }
+            break
+
+        case 0x66 :     // (102) AM43 factory reset
+            if (isPlantationShutter()) {
+                logDebug("parse (102): Plantation Shutter set mode =${dataValue}")
+            }
+            else {
+                logDebug('parse (102): AM43 factory reset')
+            }
+            break
+
+        case 0x67 :      // (103) ZM25TQ UP limit (when direction is Forward; probably reversed in Backward direction?) // AM43 'set_upper_limit'
+            if (isPlantationShutter()) {
+                logDebug("parse (103): Plantation Shutter Motor operating mode =${dataValue}")
+            }
+            else {  
+                logDebug("parse (103): ZM25TQ/AM43 Up limit was ${dataValue == 0 ? 'reset' : 'set'} (direction:${settings.direction}) (raw:${dataValue})")
+            }
+            break
+
+        case 0x68 :      // (104) ZM25TQ Middle limit   // AM43 'set_bottom_limit'
+            logDebug("parse (104): ZM25TQ Middle / AM43 bottom limit was ${dataValue == 0 ? 'reset' : 'set'} (direction:${settings.direction}) (raw:${dataValue})")
+            break
+
+        case 0x69 :     // (105) DP_ID_SPEED: // Motor speed or ZM25TQ Down limit   // AM43 motor_speed
+            if (isZM25TQ()) {
+                logDebug("parse (105): ZM25TQ Down limit was ${dataValue == 0 ? 'reset' : 'set'} (direction:${settings.direction})")
+            }
+            else {      // Motor speed for AM43
+                if (dataValue >= 0 && dataValue <= 100) {
+                    logDebug("parse (105): speed=${dataValue}")
+                    updateSpeed(dataValue)
+                } else {
+                    logWarn "parse (105): Unexpected DP_ID_SPEED dataValue=${dataValue}"
+                }
+            }
+            break
+
+        case 0x6A: // 106
+            logDebug("parse (106): ZM25TQ motor mode (DP=${dp}) value = ${dataValue}")
+            break
+
+        default:
+            logWarn "parse: Unknown DP_ID dp=0x${data[2]}, dataType=0x${data[3]} dataValue=${dataValue}"
+            break
+    }
+}
+
+void processTuyaSetTime() {
+    logDebug('time synchronization request')    // every 61 minutes
+    int offset = 0
+    try {
+        offset = location.getTimeZone().getOffset(new Date().getTime())
+    }
+    catch (e) {
+        log.error "${device.displayName} cannot resolve current location. please set location in Hubitat location setting. Setting timezone offset to zero"
+    }
+    List<String> cmds = zigbee.command(CLUSTER_TUYA, ZIGBEE_COMMAND_SET_TIME, '0008' + zigbee.convertToHexString((int)(now() / 1000), 8) + zigbee.convertToHexString((int)((now() + offset) / 1000), 8))
+    logDebug "sending time data : ${cmds}"
+    cmds.each { sendHubCommand(new hubitat.device.HubAction(it, hubitat.device.Protocol.ZIGBEE)) }
+}
+
+/* groovylint-disable-next-line UnusedPrivateMethod */
+private boolean ignorePositionReport(int position) {
+    int lastPosition = device.currentValue('position') ?: 0
+    lastPosition = lastPosition != null ? lastPosition : INVALID_POSITION
+    logDebug("ignorePositionReport: position=${position}, lastPosition=${lastPosition}")
+    if (lastPosition == INVALID_POSITION || isWithinOne(position)) {
+        logDebug 'Ignore invalid reports'
+        return true
+    }
+    return false
+}
+
+private boolean isWithinOne(int position) {
+    int  lastPosition = device.currentValue('position') ?: 0
+    lastPosition = lastPosition != null ? lastPosition : INVALID_POSITION
+    if (lastPosition != INVALID_POSITION && Math.abs(position - lastPosition) <= 1) {
+        logDebug "isWithinOne:true (position=${position}, lastPosition=${lastPosition})"
+        return true
+    }
+    logDebug "isWithinOne:false (position=${position}, lastPosition=${lastPosition})"
+    return false
+}
+
+private void updateDirection(int directionValue) {
+    String directionText = DIRECTION_MAP[directionValue]
+    logDebug("updateDirection: directionText=${directionText}, directionValue=${directionValue}")
+    if (directionValue != (settings?.direction as int)) {
+        setDirection()
+    }
+}
+
+private void updateMode(int modeValue) {
+    String modeText = MODE_MAP[modeValue]
+    logDebug("updateMode: modeText=${modeText}, modeValue=${modeValue}")
+    if (modeValue != ((settings?.mode ?: DEFAULT_MODE) as int)) {
+        setMode()
+    }
+}
+
+private void updatePosition(final int position) {
+    logDebug "updatePosition(): position=${position}"
+    sendEvent(name: 'position', value: position, unit: '%')
+    sendEvent(name: 'level', value: position, unit: '%')
+    if (position <= settings?.maxClosedPosition) {
+        sendEvent(name:'switch', value: 'off')
+    }
+    else {
+        sendEvent(name:'switch', value: 'on')
+    }
+    if (isAtTarget(position)) {
+        logDebug "updatePosition(${position}): <b>arrived!</b>"
+        updateWindowShadeArrived(position)
+        stopPositionReportTimeout()    // added 12/30/2022
+    }
+}
+
+// true when a valid target is known and the position is within 1 of it
+private boolean isAtTarget(final int position) {
+    Integer target = state.target as Integer
+    return target != null && target >= 0 && target <= 100 && Math.abs(position - target) <= 1
+}
+
+// Called with a current position report, BEFORE updatePosition() stores it.
+// Shows 'opening' / 'closing' while the reported position keeps changing, and the final state once the blind has arrived.
+// Returns false when the report looks spurious and should be ignored (position is then not updated).
+private boolean updateWindowShadeFromReport(final int position) {
+    if (isZM85EL() || isAM43()) {           // these report the current position only once, on arrival
+        updateWindowShadeArrived(position)
+        return true
+    }
+    Integer lastPosition = device.currentValue('position') as Integer
+    String currentState = device.currentValue('windowShade') ?: 'unknown'
+    logDebug "position report ${position}% (was ${lastPosition}%, state ${currentState})"
+    boolean atClosedLimit = position <= (settings?.maxClosedPosition ?: 0)
+    boolean atOpenLimit = position >= (settings?.minOpenPosition ?: 100)
+    if (!isZM16B() && lastPosition != null && (atClosedLimit || atOpenLimit) && Math.abs(position - lastPosition) > 20
+            && !(atClosedLimit && currentState == 'closing') && !(atOpenLimit && currentState == 'opening')
+            && state.ignoredLimitReport != position) {
+        // e.g. the motor reports 0% for an instant when the remote starts a move from 51%; a repeat of the same value is accepted
+        logDebug "ignoring position report ${position}% (jump from ${lastPosition}% while ${currentState})"
+        state.ignoredLimitReport = position
+        return false
+    }
+    state.remove('ignoredLimitReport')
+    long nowMs = now()
+    Long stopPendingMs = state.stopPendingMs as Long
+    if (stopPendingMs != null) {
+        state.remove('stopPendingMs')
+        if (nowMs - stopPendingMs < 3000) {
+            // final position sent by the motor after it reported Stop: not a new movement
+            logDebug "final position ${position}% after stop"
+            state.remove('moveStart')
+            state.remove('lastReportMs')
+            updateWindowShadeArrived(position)
+            stopPositionReportTimeout()
+            return true
+        }
+    }
+    boolean isMoving = currentState in ['opening', 'closing', 'moving']      // 'moving' = remote pressed, direction not known yet
+    if (isMoving && lastPosition == position && !atClosedLimit && !atOpenLimit) {
+        scheduleStopDetection()     // repeated report while moving: keep the state; a short silence after it ends the move
+        return true
+    }
+    if (lastPosition == null || lastPosition == position || atClosedLimit || atOpenLimit || isAtTarget(position)) {
+        updateWindowShadeArrived(position)
+        stopPositionReportTimeout()
+        return true
+    }
+    boolean justStopped = (nowMs - ((state.arrivedMs ?: 0) as long)) < 5000
+    if (!isMoving && justStopped && Math.abs(position - lastPosition) <= 2) {
+        // small jitter just after a stop (the motor settling): not a new movement
+        logDebug "updateWindowShadeFromReport: settling report ${lastPosition} -> ${position}, treating as arrived"
+        updateWindowShadeArrived(position)
+        stopPositionReportTimeout()
+        return true
+    }
+    if (currentState != 'opening' && currentState != 'closing') {                    // a new movement starts here
+        state.moveStart = lastPosition
+        state.lastReportMs = null
+    }
+    // learn how often the motor reports while moving (rolling average, kept between moves)
+    Long lastReportMs = state.lastReportMs as Long
+    if (lastReportMs != null) {
+        long interval = nowMs - lastReportMs
+        if (interval >= 100 && interval <= 10000) {
+            Long avg = state.reportIntervalMs as Long
+            state.reportIntervalMs = (avg == null) ? interval : (long)((avg * 3 + interval) / 4)
+        }
+    }
+    state.lastReportMs = nowMs
+    // direction of the whole move, so a small bounce does not flip opening/closing
+    int moveStart = (state.moveStart != null) ? (state.moveStart as int) : lastPosition
+    String newState = position > moveStart ? 'opening' : (position < moveStart ? 'closing' : (position > lastPosition ? 'opening' : 'closing'))
+    if (newState == 'opening') {
+        updateWindowShadeOpening()
+    }
+    else {
+        updateWindowShadeClosing()
+    }
+    scheduleStopDetection()
+    return true
+}
+
+// ZM16B: DP1 = open/close is not proof of movement. The motor also repeats it in reply to settings messages and sometimes at the end
+// of a move, followed about 1 second later by its position and/or a stop. Real moves are shown at once when they match a command just
+// sent from the hub; anything else (hand-held remote, or a false message) is shown only if it still stands after ZM16B_HINT_HOLD_MS.
+@Field static final int ZM16B_HINT_HOLD_MS = 3000           // false messages are followed by a stop/position within about 1.6 s
+@Field static final int ZM16B_HUB_COMMAND_MS = 5000         // a DP1 message this soon after a matching hub command is its echo
+@Field static final int ZM16B_QUERY_MS = 10000              // DP1 replies to refresh/mode/direction messages arrive within this time
+@Field static final int ZM16B_MIN_MOVE_TIMEOUT_MS = 30000   // this motor reports its position only at the end of the move
+
+private void handleMotorHint(final String direction) {
+    long nowMs = now()
+    if ((device.currentValue('windowShade', true) ?: 'unknown') == direction) {
+        cancelMotorHint("already ${direction}")
+        restartStopDetectionFromMotor()
+        return
+    }
+    if (state.hubCommandDirection == direction && nowMs - ((state.hubCommandMs ?: 0) as long) < ZM16B_HUB_COMMAND_MS) {
+        cancelMotorHint('matches the command just sent')
+        showMotorHint(direction)
+        return
+    }
+    if (nowMs - ((state.motorQueryMs ?: 0) as long) < ZM16B_QUERY_MS) {
+        logDebug "ignoring motor '${direction}' message: it is a reply to a settings or refresh message"
+        return
+    }
+    if (state.motorHint == direction && nowMs - ((state.motorHintMs ?: 0) as long) < ZM16B_HINT_HOLD_MS + 1000) {
+        return      // a repeat of the same message: the check is already scheduled
+    }
+    state.motorHint = direction
+    state.motorHintMs = nowMs
+    logDebug "motor says '${direction}': waiting ${ZM16B_HINT_HOLD_MS} ms before showing it"
+    runInMillis(ZM16B_HINT_HOLD_MS, 'confirmMotorHint', [overwrite: true])
+}
+
+// scheduled from handleMotorHint()
+void confirmMotorHint() {
+    String direction = state.motorHint
+    state.remove('motorHint')
+    state.remove('motorHintMs')
+    if (direction != null) {
+        logDebug "motor '${direction}' message confirmed"
+        showMotorHint(direction)
+    }
+}
+
+private void showMotorHint(final String direction) {
+    if (direction == 'opening') {
+        updateWindowShadeOpening()
+    }
+    else {
+        updateWindowShadeClosing()
+    }
+    restartStopDetectionFromMotor()
+}
+
+private void cancelMotorHint(final String reason) {
+    if (state.motorHint != null) {
+        logDebug "dropping motor '${state.motorHint}' message: ${reason}"
+        state.remove('motorHint')
+        state.remove('motorHintMs')
+        unschedule('confirmMotorHint')
+    }
+}
+
+private void noteHubCommand(final String direction) {
+    if (isZM16B()) {
+        cancelMotorHint('a new command was sent')
+        state.remove('stopPendingMs')
+        state.hubCommandDirection = direction
+        state.hubCommandMs = now()
+    }
+}
+
+private void noteMotorQuery() {
+    if (isZM16B()) { state.motorQueryMs = now() }
+}
+
+// For motor status messages that are not position reports: only (re)arm a short stop check while the blind is moving.
+private void restartStopDetectionFromMotor() {
+    String currentState = device.currentValue('windowShade') ?: 'unknown'
+    if (currentState in ['opening', 'closing', 'moving']) {
+        if (isZM16B()) {
+            runInMillis(60000, 'endOfMovement', [overwrite: true])     // ZM16B sends its position only at the end of the move
+        }
+        else {
+            scheduleStopDetection(5000L)    // allow time for the first position report after the motor starts
+        }
+    }
+}
+
+// Declares the movement finished when the motor goes quiet for ~2.5 of its usual report intervals.
+// The 'Position report timeout' preference is only the upper limit, so it does not need tuning.
+private void scheduleStopDetection(long minMs = 1500L) {
+    Long avg = state.reportIntervalMs as Long
+    long wait = (avg != null) ? (long)(avg * 2.5) : 3000L
+    long maxWait = (settings?.positionReportTimeout ?: POSITION_UPDATE_TIMEOUT) as long
+    wait = Math.max(minMs, Math.min(wait, maxWait))
+    logDebug "scheduleStopDetection: stop declared after ${wait} ms without a report (report interval ${avg} ms)"
+    runInMillis(wait, 'endOfMovement', [overwrite: true])
+}
+
+private void updateSpeed(final int speed) {
+    logDebug("updateSpeed: speed=${speed}")
+    sendEvent(name: 'speed', value: speed)
+}
+
+private void updateBattery(final int battery) {
+    logInfo("battery is ${battery} %")
+    sendEvent(name: 'battery', value: battery)
+}
+
+private void updateWindowShadeMoving(int position) {
+    int lastPosition = device.currentValue('position') ?: 0
+    logDebug("updateWindowShadeMoving: position=${position} (lastPosition=${lastPosition}), target=${state.target}")
+    if (lastPosition < position) {
+        updateWindowShadeOpening()
+    } else if (lastPosition > position) {
+        updateWindowShadeClosing()
+    }
+}
+
+private void updateWindowShadeOpening() {
+    logDebug 'updateWindowShadeOpening()'
+    if ((device.currentValue('windowShade') ?: 'undefined') != 'opening') {
+        sendEvent(name:'windowShade', value: 'opening')
+        logInfo 'is opening'
+    }
+}
+
+private void updateWindowShadeClosing() {
+    logDebug 'updateWindowShadeClosing()'
+    if ((device.currentValue('windowShade') ?: 'undefined') != 'closing') {
+        sendEvent(name:'windowShade', value: 'closing')
+        logInfo 'is closing'
+    }
+}
+
+private void updateWindowShadeUndefined() {
+    logDebug 'updateWindowShadeUndefined()'
+    if ((device.currentValue('windowShade') ?: 'undefined') != 'moving') {
+        sendEvent(name:'windowShade', value: 'moving')
+        logInfo 'is moving'
+    }
+}
+
+// called from updatePosition(), setPosition(), endOfMovement()
+private void updateWindowShadeArrived(int positionParam=null) {
+    int position = positionParam
+    if (position == null)  {
+        position = device.currentValue('position') ?: INVALID_POSITION
+    }
+    logDebug("updateWindowShadeArrived: position=${position}")
+    state.arrivedMs = now()
+    state.remove('moveStart')          // any arrival ends the current move
+    if (position == INVALID_POSITION || position < 0 || position > 100) {
+        logWarn 'updateWindowShadeArrived: Need to setup limits on device'
+        sendEvent(name: 'windowShade', value: 'unknown')
+        logInfo 'windowShade is unknown'
+        stopPositionReportTimeout()    // added 12/30/2022
+    } else if (position <= settings?.maxClosedPosition) {
+        if ((device.currentValue('windowShade') ?: 'undefined') != 'closed') {
+            sendEvent(name: 'windowShade', value: 'closed')
+            logInfo 'is closed'
+            stopPositionReportTimeout()    // added 12/30/2022
+        }
+    } else if (position >= settings?.minOpenPosition) {
+        if ((device.currentValue('windowShade') ?: 'undefined') != 'open') {
+            sendEvent(name: 'windowShade', value: 'open')
+            logInfo 'is open'
+            stopPositionReportTimeout()    // added 12/30/2022
+        }
+    } else {
+        if ((device.currentValue('windowShade') ?: 'undefined') != 'partially open') {
+            sendEvent(name: 'windowShade', value: 'partially open')
+            logInfo "is partially open ${position}%"
+        }
+    }
+}
+
+//
+// Actions
+//
+
+void refresh() {
+    checkDriverVersion()
+    if (getModel()  == 'TS0601') {
+        logDebug 'refresh(): queryAllTuyaDP()'
+        noteMotorQuery()
+        sendZigbeeCommands(zigbee.command(0xEF00, 0x03))
+    }
+    else {
+        logDebug 'Refresh(): onOff'
+        sendZigbeeCommands(zigbee.onOffRefresh())
+    }
+}
+
+void close() {  // 0 %
+    if ((settings?.mode ?: DEFAULT_MODE) == MODE_TILT || settings?.substituteOpenClose == true) {
+        logDebug("sending command close ${settings?.substituteOpenClose == true ? 'substituted with setPosition(0)' : 'MODE_TILT'} ")
+        setPosition(0)
+    }
+    else {
+        state.target = 0
+        noteHubCommand('closing')
+        state.isTargetRcvd = true
+        sendEvent(name: 'targetPosition', value: 0, type: 'digital')
+        restartPositionReportTimeout()
+        int dpCommandClose = getDpCommandClose()
+        logDebug "sending command close (${dpCommandClose}), direction = ${DIRECTION_MAP[settings.direction as int]} (${settings.direction as int})"
+        if (isTS130F()) {
+            sendZigbeeCommands(zigbee.command(0x0102, dpCommandClose as int, [destEndpoint:0x01], delay = 200))
+        }
+        else if (isZM85EL() || isPlantationShutter()) {    // situation_set
+            setPosition(0)
+        }
+        else {
+            sendTuyaCommand(DP_ID_COMMAND, DP_TYPE_ENUM, dpCommandClose, 2)
+        }
+    }
+}
+
+void open() {   // 100 %
+    if ((settings?.mode ?: DEFAULT_MODE) == MODE_TILT || settings?.substituteOpenClose == true) {
+        logDebug "sending command open : ${settings?.substituteOpenClose == true ? 'substituted with setPosition(100)' : 'MODE_TILT'} "
+        setPosition(100)
+    }
+    else {
+        state.target = 100
+        noteHubCommand('opening')
+        state.isTargetRcvd = true
+        sendEvent(name: 'targetPosition', value: 100, type: 'digital')
+        restartPositionReportTimeout()
+        int dpCommandOpen = getDpCommandOpen()
+        logDebug "sending command open (${dpCommandOpen}), direction = ${DIRECTION_MAP[settings.direction as int]} (${settings.direction as int})"
+        if (isTS130F()) {
+            sendZigbeeCommands(zigbee.command(0x0102, dpCommandOpen as int, [destEndpoint:0x01], delay = 200))
+        }
+        else if (isZM85EL() || isPlantationShutter()) {    // situation_set ?
+            setPosition(100)
+        }
+        else {
+            sendTuyaCommand(DP_ID_COMMAND, DP_TYPE_ENUM, dpCommandOpen, 2)
+        }
+    }
+}
+
+void on() {
+    open()
+}
+
+void off() {
+    close()
+}
+
+void startPositionChange(final String state) {
+    logDebug("startPositionChange: ${state}")
+    switch (state) {
+        case 'close' :
+            close()
+            break
+        case 'open' :
+            open()
+            break
+        default :
+            throw new Exception("Unsupported startPositionChange state \"${state}\"")
+    }
+}
+
+void stopPositionChange() {
+    int dpCommandStop = getDpCommandStop()
+    noteHubCommand(null)
+    logDebug "sending command stopPositionChange (${dpCommandStop})"
+    restartPositionReportTimeout()
+    state.target = INVALID_POSITION
+    sendEvent(name: 'targetPosition', value: '?', type: 'digital')
+    if (isTS130F()) {
+        sendZigbeeCommands(zigbee.command(0x0102, dpCommandStop as int, [destEndpoint:0x01], delay = 200))
+    }
+    else {
+        sendTuyaCommand(DP_ID_COMMAND, DP_TYPE_ENUM, dpCommandStop, 2)
+    }
+}
+
+/* groovylint-disable-next-line UnusedMethodParameter */
+void setLevel(BigDecimal level, BigDecimal duration = null) {
+    setPosition(level)
+}
+
+void setPosition(BigDecimal positionParam) {
+    logDebug "setPosition: positionParam=${positionParam}"
+    int position = positionParam as int
+    if (position == null || position < 0 || position > 100) {
+        throw new Exception("Invalid position ${position}. Position must be between 0 and 100 inclusive.")
+    }
+    state.target = position
+    sendEvent(name: 'targetPosition', value: position, type: 'digital')
+    // The command is always sent: the stored position can be stale (e.g. the blind was moved while a report was missed),
+    // and skipping it made 'set to 0%' do nothing when the hub already thought the blind was at 0-1%.
+    // If the blind really is there already, the motor simply does not move and the report timeout settles the state.
+    int storedPosition = (device.currentValue('position') ?: 0) as int
+    noteHubCommand(position > storedPosition ? 'opening' : (position < storedPosition ? 'closing' : (position == 0 ? 'closing' : (position == 100 ? 'opening' : null))))
+    updateWindowShadeMoving(position)
+    logDebug("setPosition: target is ${position}, currentPosition=${device.currentValue('position')}")
+    if (invertPosition == true) {
+        position = 100 - position
+    }
+    restartPositionReportTimeout()
+    state.isTargetRcvd = false
+    int dpTargetPosition = isZM16B() ? DP_ID_ZM16B_TARGET_POSITION : DP_ID_TARGET_POSITION
+    sendTuyaCommand(dpTargetPosition, DP_TYPE_VALUE, position.intValue(), 8)
+}
+
+void restartPositionReportTimeout() {
+    int timeout = settings?.positionReportTimeout as Integer
+    if (timeout > 100) { // milliseconds
+        if (isZM16B()) { timeout = Math.max(timeout, ZM16B_MIN_MOVE_TIMEOUT_MS) }
+        runInMillis(timeout, endOfMovement, [overwrite: true])
+    }
+    else {
+        stopPositionReportTimeout()
+    }
+}
+
+void stopPositionReportTimeout() {
+    logDebug 'stopPositionReportTimeout(): unscheduling endOfMovement timer'
+    unschedule(endOfMovement)
+}
+
+void stepClose(final BigDecimal stepParam=settings?.defaultStepAmount) {
+    BigDecimal step = Math.max(MIN_STEP, stepParam?.doubleValue())
+    if (isZM85EL()) {
+        setZM85ClickControlDown()
+    }
+    else {
+        logDebug("stepClose: step=${step}")
+        BigDecimal position = Math.max(0, Math.min(100, ((device.currentValue('position') ?: 100).doubleValue() - step.doubleValue())))
+        sendEvent(name: 'targetPosition', value: position, unit: '%', type: 'digital') 
+        setPosition(position)
+    }
+}
+
+void stepOpen(final BigDecimal stepParam=settings?.defaultStepAmount) {
+    BigDecimal step = Math.max(MIN_STEP, stepParam?.doubleValue())
+    if (isZM85EL()) {
+        setZM85ClickControlUp()
+    }
+    else {
+        logDebug("stepOpen: step=${step}")
+        BigDecimal position = Math.max(0, Math.min(100, ((device.currentValue('position') ?: 0).doubleValue() + step.doubleValue())))
+        sendEvent(name: 'targetPosition', value: position, unit: '%', type: 'digital') 
+        setPosition(position)
+    }
+}
+
+void setSpeed(final BigDecimal speed) {
+    logDebug("setSpeed: speed=${speed}")
+    if (speed < 0 || speed > 100) {
+        throw new Exception("Invalid speed ${speed}. Speed must be between 0 and 100 inclusive.")
+    }
+    sendTuyaCommand(DP_ID_SPEED, DP_TYPE_ENUM, speed.intValue(), 8)
+}
+
+void push(final BigDecimal buttonNumber) {
+    logDebug "push: buttonNumber=${buttonNumber}"
+    sendEvent(name: 'pushed', value: buttonNumber, isStateChange: true)
+    switch (buttonNumber) {
+        case 1:
+            open()
+            break
+        case 2:
+            close()
+            break
+        case 3:
+            stopPositionChange()
+            break
+        case 4:
+            stepOpen()
+            break
+        case 5:
+            stepClose()
+            break
+        default:
+            throw new Exception("Unsupported buttonNumber \"${buttonNumber}\"")
+    }
+}
+
+// scheduled from restartPositionReportTimeout()
+void endOfMovement() {
+    logDebug 'endOfMovement(): no position report for a while, the blind has stopped'
+    state.remove('moveStart')
+    state.remove('lastReportMs')
+    state.remove('stopPendingMs')
+    updateWindowShadeArrived((device.currentValue('position', true) ?: 0) as int)
+}
+
+//
+// Helpers
+//
+
+private void sendTuyaCommand(int dp, int dpType, int fnCmd, int fnCmdLength) {
+    String dpHex = zigbee.convertToHexString(dp, 2)
+    String dpTypeHex = zigbee.convertToHexString(dpType, 2)
+    String fnCmdHex = zigbee.convertToHexString(fnCmd, fnCmdLength)
+    logDebug "sendTuyaCommand: dp=0x${dpHex}, dpType=0x${dpTypeHex}, fnCmd=0x${fnCmdHex}, fnCmdLength=${fnCmdLength}"
+    String message = (randomPacketId().toString()
+                   + dpHex
+                   + dpTypeHex
+                   + zigbee.convertToHexString((fnCmdLength / 2) as int, 4)
+                   + fnCmdHex)
+    sendZigbeeCommands(zigbee.command(CLUSTER_TUYA, ZIGBEE_COMMAND_SET_DATA, message))
+}
+
+private String randomPacketId() {
+    return zigbee.convertToHexString(new Random().nextInt(65536), 4)
+}
+
+private void logInfo(final String text) {
+    if (!enableInfoLog) {
+        return
+    }
+    log.info "${device.displayName} " + text
+}
+
+private void logDebug(final String text) {
+    if (!enableDebugLog) {
+        return
+    }
+    log.debug "${device.displayName} " + text
+}
+
+private void logWarn(final String text) {
+    if (!enableDebugLog) {
+        return
+    }
+    log.warn "${device.displayName} " + text
+}
+
+/* groovylint-disable-next-line MethodParameterTypeRequired,  NoDef */
+Integer safeToInt(val, Integer defaultVal=0) {
+    return "${val}"?.isInteger() ? "${val}".toInteger() : defaultVal
+}
+
+/* groovylint-disable-next-line MethodParameterTypeRequired, NoDef, NoDouble */
+Double safeToDouble(val, Double defaultVal=0.0) {
+    return "${val}"?.isDouble() ? "${val}".toDouble() : defaultVal
+}
+
+void sendZigbeeCommands(List<String> cmd) {
+    logDebug "<b>sendZigbeeCommands</b> (cmd=$cmd)"
+    hubitat.device.HubMultiAction allActions = new hubitat.device.HubMultiAction()
+    cmd.each {
+            allActions.add(new hubitat.device.HubAction(it, hubitat.device.Protocol.ZIGBEE))
+            if (state.txCounter != null) { state.txCounter = state.txCounter + 1 } else { state.txCounter = 1 }
+    }
+    sendHubCommand(allActions)
+}
+
+void setNotImplemented() {
+    logWarn "not implemented!"
+}
+
+//---------------------
+void setTS130FCalibrationTime(int val) {
+    int calibrationTime = val * 10
+    logInfo "changing moesCalibrationTime to : ${val} seconds (raw ${calibrationTime})"
+    List<String> cmd = zigbee.writeAttribute(0x0102, moesCalibrationTime, DataType.UINT16, calibrationTime as int, [destEndpoint:0x01], delay = 200) + zigbee.readAttribute(0x0102, moesCalibrationTime, [destEndpoint:0x01], delay = 200)
+    sendZigbeeCommands(cmd)
+}
+
+void setTS130FCalibrationOn() {
+    logInfo "setting TS130F Calibration<b>On</b>}"                    // On is 0 ?
+    List<String> cmd =  zigbee.writeAttribute(0x0102, tuyaCalibration, DataType.ENUM8, 1, [destEndpoint:0x01], delay = 200) + zigbee.readAttribute(0x0102, tuyaCalibration, [destEndpoint:0x01], delay = 200)
+    sendZigbeeCommands(cmd)	
+}
+
+void setTS130FCalibrationOff() {
+    logInfo "setting TS130F Calibration<b>Off</b>"                  // Off is 1 ?
+    List<String> cmd = zigbee.writeAttribute(0x0102, tuyaCalibration, DataType.ENUM8, 0, [destEndpoint:0x01], delay = 200) + zigbee.readAttribute(0x0102, tuyaCalibration, [destEndpoint:0x01], delay = 200)
+    sendZigbeeCommands(cmd)
+}
+
+void setMoesCalibrationOn()    { logInfo "setting setMoesCalibration<b>On</b>"; sendTuyaCommand(0x03, DP_TYPE_ENUM, 0x00, 2) }
+void setMoesCalibrationOff()   { logInfo "setting setMoesCalibration<b>Off</b>"; sendTuyaCommand(0x03, DP_TYPE_ENUM, 0x01, 2) }
+void setMoesBacklightOn()      { logInfo "setting Moes Backlight <b>On</b>"; sendTuyaCommand(0x07, DP_TYPE_BOOL, 0x01, 2) }
+void setMoesBacklightOff()     { logInfo "setting Moes Backlight <b>Off</b>"; sendTuyaCommand(0x07, DP_TYPE_BOOL, 0x00, 2) }
+void setMoesMotorReversalOn()  { logInfo "setting Moes Motor Reversal <b>On</b>"; sendTuyaCommand(0x08, DP_TYPE_ENUM, 0x01, 2) }
+void setMoesMotorReversalOff() { logInfo "setting Moes Motor Reversal <b>Off</b>"; sendTuyaCommand(0x08, DP_TYPE_ENUM, 0x00, 2) }
+void setZM85UpperLimit()       { logInfo "setting ZM85/ZM16B Upper limit"; sendTuyaCommand(0x10, DP_TYPE_ENUM, 0x00, 2) }
+void setZM85LowerLimit()       { logInfo "setting ZM85/ZM16B Lower limit"; sendTuyaCommand(0x10, DP_TYPE_ENUM, 0x01, 2) }
+void removeZM85UpperLimit()    { logInfo "removing ZM85/ZM16B Upper limit"; sendTuyaCommand(0x10, DP_TYPE_ENUM, 0x02, 2) }
+void removeZM85LowerLimit()    { logInfo "removing ZM85/ZM16B Lower limit"; sendTuyaCommand(0x10, DP_TYPE_ENUM, 0x03, 2) }
+void removeZM85TopBottom()     { logInfo "removing ZM85/ZM16B both Top and Bottom limits"; sendTuyaCommand(0x10, DP_TYPE_ENUM, 0x04, 2) }
+void setZM85ClickControlUp()   { logInfo "ZM85 Click Control <b>Up</b>";   sendTuyaCommand(0x14, DP_TYPE_ENUM, 0x00, 2) }
+void setZM85ClickControlDown() { logInfo "ZM85 Click Control <b>Down</b>"; sendTuyaCommand(0x14, DP_TYPE_ENUM, 0x01, 2) }
+void setZM85ModeMorning()      { logInfo "ZM85 Mode <b>Morning</b>";    sendTuyaCommand(0x04, DP_TYPE_ENUM, 0x00, 2) }
+void setZM85ModeNight()        { logInfo "ZM85 Mode <b>Night</b>";  sendTuyaCommand(0x04, DP_TYPE_ENUM, 0x01, 2) }
+
+@Field static final Map settableParsMap = [
+    'TS130F Calibration Time': [ min: 1,   scale: 0, max: 99, step: 1,   type: 'number',   defaultValue: 7   , function: 'setTS130FCalibrationTime'],
+    'TS130F Calibration On'  : [ type: 'none', function: 'setTS130FCalibrationOn'],
+    'TS130F Calibration Off' : [ type: 'none', function: 'setTS130FCalibrationOff'],
+
+    'Moes Calibration On'  : [ type: 'none', function: 'setMoesCalibrationOn'],
+    'Moes Calibration Off' : [ type: 'none', function: 'setMoesCalibrationOff'],
+    'Moes Backlight On'  : [ type: 'none', function: 'setMoesBacklightOn'],
+    'Moes Backlight Off' : [ type: 'none', function: 'setMoesBacklightOff'],
+    'Moes Motor Reversal On'  : [ type: 'none', function: 'setMoesMotorReversalOn'],
+    'Moes Motor Reversal Off' : [ type: 'none', function: 'setMoesMotorReversalOff'],
+
+    'ZM85/ZM16B Set Upper Limit' : [ type: 'none', function: 'setZM85UpperLimit'],
+    'ZM85/ZM16B Set Lower Limit' : [ type: 'none', function: 'setZM85LowerLimit'],
+    'ZM85/ZM16B Remove Upper Limit' : [ type: 'none', function: 'removeZM85UpperLimit'],
+    'ZM85/ZM16B Remove Lower Limit' : [ type: 'none', function: 'removeZM85LowerLimit'],
+    'ZM85/ZM16B Remove Both Limits' : [ type: 'none', function: 'removeZM85TopBottom'],
+    'ZM85 Mode Morning' : [ type: 'none', function: 'setZM85ModeMorning'],
+    'ZM85 Mode Night' : [ type: 'none', function: 'setZM85ModeNight'],
+
+]
+
+void calibrate(String par=null, String val=null ) {
+    logDebug "calibrate ${par} ${val}"
+    List<String> cmds = []
+    /* groovylint-disable-next-line NoDef, VariableTypeRequired */
+    def value = null
+    Boolean validated = false
+    if (par == null || !(par in (settableParsMap.keySet() as List))) {
+        logWarn "calibrate: parameter <b>${par}</b> must be one of these : ${settableParsMap.keySet() as List}"
+        return
+    }
+    if (settableParsMap[par]?.type != null && settableParsMap[par]?.type != 'none' ) {
+        value = settableParsMap[par]?.type == 'number' ? safeToInt(val, -1) : safeToDouble(val, -1.0)
+        if (value >= settableParsMap[par]?.min && value <= settableParsMap[par]?.max) { validated = true }
+        if (validated == false) {
+            log.warn "calibrate: parameter <b>par</b> value <b>${val}</b> must be within ${settableParsMap[par]?.min} and ${settableParsMap[par]?.max}"
+            return
+        }
+    }
+    //
+    String func
+    try {
+        func = settableParsMap[par]?.function
+        //def type = settableParsMap[par]?.type
+        //device.updateSetting("$par", [value:value, type:type])
+        if (value != null) {
+            cmds = "$func"(value)
+        }
+        else {
+            cmds = "$func"()
+        }
+    }
+
+    catch (e) {
+        logWarn "calibrate: Exception ${e} caught while processing <b>$func</b>(<b>$val</b>)"
+        return
+    }
+    logDebug "calibrate: executed <b>$func</b>(<b>$val</b>)"
+}
+
+String getCron(int timeInSeconds) {
+    final Random rnd = new Random()
+    int minutes = (timeInSeconds / 60 ) as int
+    int  hours = (minutes / 60 ) as int
+    if (hours > 23) { hours = 23 }
+    String cron
+    if (timeInSeconds < 60) { cron = "*/$timeInSeconds * * * * ? *" }
+    else {
+        if (minutes < 60) {   cron = "${rnd.nextInt(59)} ${rnd.nextInt(9)}/$minutes * ? * *" }
+        else {                cron = "${rnd.nextInt(59)} ${rnd.nextInt(59)} */$hours ? * *"  }
+    }
+    return cron
+}
+
+private void scheduleDeviceHealthCheck(final int intervalMins, final int healthMethod) {
+    if (healthMethod == 1 || healthMethod == 2)  {
+        String cron = getCron(intervalMins * 60)
+        schedule(cron, 'deviceHealthCheck')
+        logDebug "deviceHealthCheck is scheduled every ${intervalMins} minutes"
+    }
+    else {
+        logWarn 'deviceHealthCheck is not scheduled!'
+        unschedule('deviceHealthCheck')
+    }
+}
+
+private void unScheduleDeviceHealthCheck() {
+    unschedule('deviceHealthCheck')
+    device.deleteCurrentState('healthStatus')
+    logWarn 'device health check is disabled!'
+}
+
+// called when any event was received from the Zigbee device in the parse () method.
+private void setHealthStatusOnline() {
+    if (state.health == null) { state.health = [:] }
+    state.health?.checkCtr3  = 0
+    if (!((device.currentValue('healthStatus') ?: 'unknown') in ['online'])) {
+        sendHealthStatusEvent('online')
+        logInfo 'is now online!'
+    }
+}
+
+private void deviceHealthCheck() {
+    checkDriverVersion()
+    if (state.health == null) { state.health = [:] }
+    int ctr = state.health?.checkCtr3 ?: 0
+    if (ctr  >= PRESENCE_COUNT_THRESHOLD) {
+        if ((device.currentValue('healthStatus') ?: 'unknown') != 'offline' ) {
+            logWarn 'not present!'
+            sendHealthStatusEvent('offline')
+        }
+    }
+    else {
+        logDebug "deviceHealthCheck - online (notPresentCounter=${(ctr + 1)})"
+    }
+    state.health?.checkCtr3 = ctr + 1
+    if (settings?.healthCheckMethod as int == 2) {
+        state.health?.isHealthCheck = true
+        ping()  // proactively ping the device...
+    }
+}
+
+private void sendHealthStatusEvent(final String value) {
+    String descriptionText = "healthStatus changed to ${value}"
+    sendEvent(name: 'healthStatus', value: value, descriptionText: descriptionText, isStateChange: true, type: 'digital')
+    if (value == 'online') {
+        logInfo "${descriptionText}"
+    }
+    else {
+        if (settings?.enableInfoLog) { log.warn "${device.displayName}} <b>${descriptionText}</b>" }
+    }
+}
+
+private void scheduleCommandTimeoutCheck(int delay = COMMAND_TIMEOUT) {
+    if (state.states == null) { state.states = [:] }
+    state.states?.isTimeoutCheck = true
+    runIn(delay, 'deviceCommandTimeout')
+}
+
+void unscheduleCommandTimeoutCheck() {
+    if (state.states == null) { state.states = [:] }
+    if (state.states?.isTimeoutCheck == true) {
+        state.states?.isTimeoutCheck = false
+        unschedule('deviceCommandTimeout')
+    }
+}
+
+void deviceCommandTimeout() {
+    logWarn 'no response received (sleepy device or offline?)'
+    sendRttEvent('timeout')
+    if (state.stats == null) { state.stats = [:] }  ; if (state.health == null) { state.health = [:] }
+    state.stats?.pingsFail = (state.stats?.pingsFail ?: 0) + 1
+    if (state.health?.isHealthCheck == true) {
+        logWarn 'device health check failed!'
+        state.health?.checkCtr3 = (state.health?.checkCtr3 ?: 0 ) + 1
+        if (state.health?.checkCtr3 >= PRESENCE_COUNT_THRESHOLD) {
+            if ((device.currentValue('healthStatus') ?: 'unknown') != 'offline' ) {
+                sendHealthStatusEvent('offline')
+            }
+        }
+        state.health['isHealthCheck'] = false
+    }
+}
+
+public void sendRttEvent(String value=null) {
+    Long now = new Date().getTime()
+    if (state.lastTx == null ) { state.lastTx = [:] }
+    int timeRunning = now.toInteger() - (state.lastTx?.pingTime ?: now).toInteger()
+    String descriptionText = "Round-trip time is ${timeRunning} ms (min=${state.stats?.pingsMin} max=${state.stats?.pingsMax} average=${state.stats?.pingsAvg})"
+    if (value == null) {
+        logInfo "${descriptionText}"
+        sendEvent(name: 'rtt', value: timeRunning, descriptionText: descriptionText, unit: 'ms', type: 'physical')
+    }
+    else {
+        descriptionText = "Round-trip time : ${value}"
+        logInfo "${descriptionText}"
+        sendEvent(name: 'rtt', value: value, descriptionText: descriptionText, type: 'physical')
+    }
+}
+
+
+public void ping() {
+    if (state.lastTx == null ) { state.lastTx = [:] } ; state.lastTx?.pingTime = new Date().getTime()
+    if (state.states == null ) { state.states = [:] } ; state.states?.isPing = true
+    scheduleCommandTimeoutCheck()
+    int  pingAttr = PING_ATTR_ID
+    sendZigbeeCommands(zigbee.readAttribute(zigbee.BASIC_CLUSTER, pingAttr, [:], 0) ) 
+    logDebug 'ping...'
+}
+
+
+@Field static final int ROLLING_AVERAGE_N = 10
+private BigDecimal approxRollingAverage(BigDecimal avgPar, BigDecimal newSample) {
+    BigDecimal avg = avgPar
+    if (avg == null || avg == 0) { avg = newSample }
+    avg -= avg / ROLLING_AVERAGE_N
+    avg += newSample / ROLLING_AVERAGE_N
+    return avg
+}
+
+void handlePingResponse() {
+    Long now = new Date().getTime()
+    if (state.lastRx == null) { state.lastRx = [:] } ; if (state.lastTx == null) { state.lastTx = [:] } ; if (state.stats == null) { state.stats = [:] ; state.stats['pingsOK'] = 0 }
+    state.lastRx?.checkInTime = now
+
+    int timeRunning = now.toInteger() - (state.lastTx?.pingTime ?: '0').toInteger()
+    if (timeRunning > 0 && timeRunning < MAX_PING_MILISECONDS) {
+        state.stats?.pingsOK = (state.stats?.pingsOK ?: 0) + 1
+        if (timeRunning < safeToInt((state.stats?.pingsMin ?: '9999'))) { state.stats?.pingsMin = timeRunning }
+        if (timeRunning > safeToInt((state.stats?.pingsMax ?: '0')))   { state.stats?.pingsMax = timeRunning }
+        state.stats?.pingsAvg = approxRollingAverage(safeToDouble(state.stats?.pingsAvg), safeToDouble(timeRunning)) as int
+        sendRttEvent()
+    }
+    else {
+        logWarn "unexpected ping timeRunning=${timeRunning} "
+    }
+    state.states['isPing'] = false
+}
+
+String unix2formattedDate(Long unixTime) {
+    try {
+        if (unixTime == null) { return null }
+        /* groovylint-disable-next-line NoJavaUtilDate */
+        Date date = new Date(unixTime.toLong())
+        return date.format('yyyy-MM-dd HH:mm:ss.SSS', location.timeZone)
+    } catch (e) {
+        logDebug "Error formatting date: ${e.message}. Returning current time instead."
+        return new Date().format('yyyy-MM-dd HH:mm:ss.SSS', location.timeZone)
+    }
+}
+
+void test(final String par) {
+    logWarn "test: ${par}"
+    //device.updateSetting('direction', [value: DEFAULT_DIRECTION.toString(), type: 'enum'])
+    String description = "catchall: 0104 EF00 01 01 0040 00 E174 01 00 0000 02 01 00356704000100"
+    parse(par)
+}
