@@ -60,6 +60,8 @@
  *                                  from the hub must stand for 3 seconds before it is shown, and is dropped if the motor reports a stop or a position first
  *                                  (false 'opening' during or after a close); DP1 replies to refresh/mode/direction messages are not treated as movement;
  *                                  a motor Stop no longer shows the old stored position before the final one arrives; at least 30 s allowed for a move.
+ * 3.6.1-hr3-test2 (2026-12-28) [HomersRevenge] - a close sent to a blind that is already closed (or an open to one already open) is no longer shown as movement;
+ *                                  added the missing logsOff(), so debug logging really turns off after 24 hours.
  *                                  Fingerprints removed from this trial copy so that newly paired blinds do not pick it.
  *
  *                                TODO: https://github.com/Koenkk/zigbee2mqtt/issues/17436#issuecomment-1537534974  - ZM25TQ calibration commands 
@@ -71,7 +73,7 @@ import groovy.transform.Field
 import hubitat.zigbee.zcl.DataType
 
 private String textVersion() {
-    return '3.6.1-hr3-test1 - 2026-12-27'
+    return '3.6.1-hr3-test2 - 2026-12-28'
 }
 
 private String textCopyright() {
@@ -1027,6 +1029,16 @@ private boolean updateWindowShadeFromReport(final int position) {
 
 private void handleMotorHint(final String direction) {
     long nowMs = now()
+    String shade = device.currentValue('windowShade', true) ?: 'unknown'
+    if ((direction == 'closing' && shade == 'closed') || (direction == 'opening' && shade == 'open')) {
+        // The motor repeats the command back even when it has nowhere to go, and then never reports a position.
+        int position = (device.currentValue('position', true) ?: 0) as int
+        if (direction == 'closing' ? position <= 0 : position >= 100) {
+            cancelMotorHint("already ${shade}")
+            logDebug "ignoring motor '${direction}' message: the blind is already ${shade}"
+            return
+        }
+    }
     if ((device.currentValue('windowShade', true) ?: 'unknown') == direction) {
         cancelMotorHint("already ${direction}")
         restartStopDetectionFromMotor()
@@ -1078,6 +1090,12 @@ private void cancelMotorHint(final String reason) {
         state.remove('motorHintMs')
         unschedule('confirmMotorHint')
     }
+}
+
+// scheduled from updated(), 24 hours after debug logging is turned on
+void logsOff() {
+    log.info "${device.displayName} debug logging turned off"
+    device.updateSetting('enableDebugLog', [value: 'false', type: 'bool'])
 }
 
 private void noteHubCommand(final String direction) {
