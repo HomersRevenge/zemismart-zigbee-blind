@@ -68,7 +68,7 @@
  *                                  idea from dJOS's 'Moes ZC-LS02 Blind' driver, https://github.com/dJOS1475/hubitat , Apache License 2.0, reworked here);
  *                                  new attribute motorStatus: ok / not responding / stuck / flooding;
  *                                  counters commandsMissed, commandsFixed, timesStuck, timesFreed, timesFlooded and the text lastFault; new command resetCounters.
- * 3.6.1-hr3 (2026-12-31) [HomersRevenge] - the three trial versions above under their final name, 'HomersRevenge Update'; no other changes.
+ * 3.6.1-hr3 (2026-12-31) [HomersRevenge] - the three trial versions above under their final name, 'Community Fixes'; no other changes.
  *
  *                                TODO: https://github.com/Koenkk/zigbee2mqtt/issues/17436#issuecomment-1537534974  - ZM25TQ calibration commands 
  *                                TODO: evaluate whether adding retries for setPos is possible : https://community.hubitat.com/t/release-zemismart-zigbee-blind-driver/67525/371?u=kkossev
@@ -90,7 +90,7 @@ private String textCopyright() {
 @Field static final Boolean _DEBUG = false
 
 metadata {
-    definition(name: 'ZemiSmart Zigbee Blind (HomersRevenge Update)', namespace: 'amosyuen', author: 'Amos Yuen', singleThreaded: true ) {
+    definition(name: 'ZemiSmart Zigbee Blind (Community Fixes)', namespace: 'amosyuen', author: 'Amos Yuen', singleThreaded: true ) {
         capability 'Actuator'
         capability 'Configuration'
         capability 'HealthCheck'        // finally, replaced the misused Presence capability starting from version 3.5.1
