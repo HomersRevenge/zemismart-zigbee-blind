@@ -63,10 +63,11 @@
  * 3.6.1-hr3-test2 (2026-12-28) [HomersRevenge] - a close sent to a blind that is already closed (or an open to one already open) is no longer shown as movement;
  *                                  added the missing logsOff(), so debug logging really turns off after 24 hours.
  *                                  Fingerprints removed from this trial copy so that newly paired blinds do not pick it.
- * 3.6.1-hr3-test3 (2026-12-31) [HomersRevenge] - ZM16B: a move command that gets no answer from the motor is sent again after 10, 20 and 30 seconds;
+ * 3.6.1-hr3-test3 (2026-12-31) [HomersRevenge] - ZM16B: a move command that gets no answer from the motor is sent again 10, 30 and 60 seconds after the first try;
  *                                  a motor stuck re-sending one message is ignored and freed by sending the Zigbee Default Response it is waiting for (method and
  *                                  idea from dJOS's 'Moes ZC-LS02 Blind' driver, https://github.com/dJOS1475/hubitat , Apache License 2.0, reworked here);
- *                                  new attribute motorStatus: ok / not responding / stuck / flooding.
+ *                                  new attribute motorStatus: ok / not responding / stuck / flooding;
+ *                                  counters commandsMissed, commandsFixed, timesStuck, timesFreed, timesFlooded and the text lastFault; new command resetCounters.
  *
  *                                TODO: https://github.com/Koenkk/zigbee2mqtt/issues/17436#issuecomment-1537534974  - ZM25TQ calibration commands 
  *                                TODO: evaluate whether adding retries for setPos is possible : https://community.hubitat.com/t/release-zemismart-zigbee-blind-driver/67525/371?u=kkossev
@@ -104,6 +105,12 @@ metadata {
         attribute 'healthStatus', 'enum', ['unknown', 'offline', 'online']
         attribute 'rtt', 'number'
         attribute 'motorStatus', 'enum', ['ok', 'not responding', 'stuck', 'flooding']
+        attribute 'commandsMissed', 'number'        // ZM16B: no answer within 10 seconds
+        attribute 'commandsFixed', 'number'         // ZM16B: answered after being sent again
+        attribute 'timesStuck', 'number'
+        attribute 'timesFreed', 'number'
+        attribute 'timesFlooded', 'number'
+        attribute 'lastFault', 'string'
 
         command 'configure', [[name: '*** will load all defaults! ***']]
         command 'push',      [[name: 'button number*', type: 'NUMBER', description: '1: Open, 2: Close, 3: Stop, 4: Step Open, 5: Step Close']]
@@ -115,6 +122,7 @@ metadata {
                 [name:'val', type: 'STRING', description: 'preference parameter value', constraints: ['STRING']]
         ]
         command 'ping'
+        command 'resetCounters'
 
         if (_DEBUG == true) {
             command 'test', [[name: 'test', type: 'STRING', description: 'test']]
@@ -1315,6 +1323,7 @@ void startPositionChange(final String state) {
 
 void stopPositionChange() {
     int dpCommandStop = getDpCommandStop()
+    noteReplacedCommand()
     forgetPendingCommand()
     noteHubCommand(null)
     logDebug "sending command stopPositionChange (${dpCommandStop})"
@@ -1462,6 +1471,7 @@ private void sendTuyaCommand(int dp, int dpType, int fnCmd, int fnCmdLength) {
 @Field static final List<Integer> RESEND_AFTER_SECONDS = [10, 20, 30]      // some answers take about 10 seconds
 
 private void sendMoveCommand(int dp, int dpType, int fnCmd, int fnCmdLength) {
+    noteReplacedCommand()
     sendTuyaCommand(dp, dpType, fnCmd, fnCmdLength)
     if (isZM16B() && settings?.resendCommands != false) {
         state.pendingCommand = [dp: dp, type: dpType, value: fnCmd, length: fnCmdLength, resends: 0]
@@ -1470,6 +1480,11 @@ private void sendMoveCommand(int dp, int dpType, int fnCmd, int fnCmdLength) {
     else {
         forgetPendingCommand()
     }
+}
+
+// a missed command that was followed by another one (or a stop) before the motor answered
+private void noteReplacedCommand() {
+    if (state.pendingCommand?.missed == true) { noteFault('command missed, then replaced by a newer one') }
 }
 
 private void forgetPendingCommand() {
@@ -1482,6 +1497,11 @@ private void forgetPendingCommand() {
 // any command echo or position report proves that the motor is listening
 private void noteMotorAnswer() {
     if (!isZM16B()) { return }
+    Map pending = state.pendingCommand
+    if (pending?.missed == true) {
+        addToCounter('commandsFixed')
+        noteFault("command missed, answered on try ${(pending.resends as int) + 1}")
+    }
     forgetPendingCommand()
     if (device.currentValue('motorStatus') == 'not responding') { updateMotorStatus('ok') }
 }
@@ -1498,10 +1518,15 @@ void checkCommandAnswered() {
             return
         }
         logAlert "the blind did not answer after ${resends + 1} tries"
+        noteFault("command missed, no answer after ${resends + 1} tries")
         updateMotorStatus('not responding')
         return
     }
     logInfo "no answer from the blind, sending the command again (${resends + 1} of ${RESEND_AFTER_SECONDS.size()})"
+    if (resends == 0 && !isAtTarget((device.currentValue('position', true) ?: 0) as int)) {
+        pending.missed = true
+        addToCounter('commandsMissed')
+    }
     pending.resends = resends + 1
     state.pendingCommand = pending
     state.hubCommandMs = now()              // so that the late echo is still recognised as ours
@@ -1509,6 +1534,21 @@ void checkCommandAnswered() {
     sendTuyaCommand(pending.dp as int, pending.type as int, pending.value as int, pending.length as int)
     int next = resends + 1 < RESEND_AFTER_SECONDS.size() ? RESEND_AFTER_SECONDS[resends + 1] : 30
     runIn(next, 'checkCommandAnswered', [overwrite: true])
+}
+
+private void addToCounter(final String name) {
+    int count = ((device.currentValue(name, true) ?: 0) as int) + 1
+    sendEvent(name: name, value: count, descriptionText: "${device.displayName} ${name} is ${count}")
+}
+
+private void noteFault(final String text) {
+    sendEvent(name: 'lastFault', value: "${new Date().format('yyyy-MM-dd HH:mm', location.timeZone)} ${text}", descriptionText: "${device.displayName} ${text}")
+}
+
+void resetCounters() {
+    if (isZM16B()) { ['commandsMissed', 'commandsFixed'].each { sendEvent(name: it, value: 0) } }
+    ['timesStuck', 'timesFreed', 'timesFlooded'].each { sendEvent(name: it, value: 0) }
+    sendEvent(name: 'lastFault', value: 'none')
 }
 
 private void updateMotorStatus(final String status) {
@@ -1556,12 +1596,15 @@ private boolean isRepeatedMessage(final String description) {
         }
         t.seen[description] = [lastMs: nowMs, repeats: 0, tries: 0]
         if (device.currentValue('motorStatus') == null) { updateMotorStatus('ok') }     // show the line from the first normal message on
+        if (device.currentValue('timesStuck') == null) { resetCounters() }
     }
     t.count = (t.count as int) + 1
     if ((t.count as int) == FLOOD_PER_MINUTE) {
         logAlert "the motor has sent ${FLOOD_PER_MINUTE} different messages within a minute, the latest is ${description}"
         state.lastFlood = [when: unix2formattedDate(nowMs), message: description]
         updateMotorStatus('flooding')
+        addToCounter('timesFlooded')
+        noteFault('motor sending too many messages')
     }
     return false
 }
@@ -1571,6 +1614,8 @@ private void handleRepeat(final Map entry, final String command, final String pa
     if (repeats == REPEATS_BEFORE_WARNING) {
         logAlert "the motor is stuck sending the same message: ${payload}"
         updateMotorStatus('stuck')
+        addToCounter('timesStuck')
+        noteFault('motor stuck repeating one message')
     }
     if (repeats >= REPEATS_BEFORE_WARNING && repeats % 10 == 0) {
         state.lastStuck = [last: unix2formattedDate(now()), repeats: repeats, message: payload]
@@ -1591,6 +1636,8 @@ void checkMotorFree() {
     if (device.currentValue('motorStatus') == 'stuck') {
         logInfo "the motor has stopped repeating itself (${state.lastStuck?.repeats} repeats)"
         updateMotorStatus('ok')
+        if (settings?.freeStuckMotor != false) { addToCounter('timesFreed') }
+        noteFault("motor was stuck, free again after ${state.lastStuck?.repeats} repeats")
     }
 }
 
