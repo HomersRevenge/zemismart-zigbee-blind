@@ -68,7 +68,9 @@
  *                                  idea from dJOS's 'Moes ZC-LS02 Blind' driver, https://github.com/dJOS1475/hubitat , Apache License 2.0, reworked here);
  *                                  new attribute motorStatus: ok / not responding / stuck / flooding;
  *                                  counters commandsMissed, commandsFixed, timesStuck, timesFreed, timesFlooded and the text lastFault; new command resetCounters.
- * 3.6.1-hr3 (2026-12-31) [HomersRevenge] - the three trial versions above under their final name, 'Community Fixes'; no other changes.
+ * 3.6.1-hr3 (2026-12-31) [HomersRevenge] - the three trial versions above under their final name, 'Community Fixes';
+ *                                  a command sent while the motor is still sending its reports from the previous move (some send one every 2.4 seconds, for up to a
+ *                                  minute) no longer ends in the old state: those late reports are held back until the reports of the new move arrive.
  *
  *                                TODO: https://github.com/Koenkk/zigbee2mqtt/issues/17436#issuecomment-1537534974  - ZM25TQ calibration commands 
  *                                TODO: evaluate whether adding retries for setPos is possible : https://community.hubitat.com/t/release-zemismart-zigbee-blind-driver/67525/371?u=kkossev
@@ -325,6 +327,7 @@ void configure(boolean fullInit = true) {
     state.remove('motorHint')       // its timer has just been removed
     state.remove('motorHintMs')
     state.remove('pendingCommand')
+    state.remove('newMove')
 
     // Must run async otherwise, one will block the other
     runIn(1, 'setMode')
@@ -579,6 +582,10 @@ void parseSetDataResponse(final Map descMap) {
     int dataValue = zigbee.convertHexToInt(data[6..-1].join())
     logDebug "motor message DP${dp} = ${dataValue}"
     if (dp in [DP_ID_COMMAND, DP_ID_ZM16B_CURRENT_POSITION, DP_ID_ZM16B_TARGET_POSITION]) { noteMotorAnswer() }
+    if (state.newMove != null) {
+        noteNewMoveHeard()
+        if (dp == DP_ID_COMMAND && isLateCommandMessage(dataValue)) { return }
+    }
     switch (dp) {
         case 0x01 :      // DP_ID_COMMAND
             if (dataValue == getDpCommandOpen()) {        // OPEN - typically 0x00
@@ -966,6 +973,7 @@ private boolean updateWindowShadeFromReport(final int position) {
         updateWindowShadeArrived(position)
         return true
     }
+    if (isLatePositionReport(position)) { return false }
     Integer lastPosition = device.currentValue('position') as Integer
     String currentState = device.currentValue('windowShade') ?: 'unknown'
     logDebug "position report ${position}% (was ${lastPosition}%, state ${currentState})"
@@ -1125,6 +1133,66 @@ private void noteHubCommand(final String direction) {
         state.hubCommandDirection = direction
         state.hubCommandMs = now()
     }
+    else {
+        startNewMove(direction)
+    }
+}
+
+// Some motors (seen with _TZE284_libht6ua) queue their messages and send only one every 2.4 seconds, so after a move they keep sending
+// for up to a minute. A new command is carried out at once, but its position reports wait behind the old ones. Until the first report that
+// fits the new move arrives, the old reports are only remembered, and the move is not ended as long as the motor keeps sending.
+@Field static final int NEW_MOVE_MIN_MS = 15000        // wait at least this long for the first report
+@Field static final int NEW_MOVE_SILENCE_MS = 8000      // no message for this long: nothing is waiting in the motor any more
+@Field static final int NEW_MOVE_MAX_MS = 180000
+
+private void startNewMove(final String direction) {
+    if (direction == null || isZM85EL() || isAM43()) {
+        state.remove('newMove')
+        return
+    }
+    int last = (state.newMove?.last != null ? state.newMove.last : (device.currentValue('position', true) ?: 0)) as int
+    state.newMove = [direction: direction, last: last, startMs: now(), heardMs: now()]
+    state.remove('stopPendingMs')
+}
+
+private void noteNewMoveHeard() {
+    Map move = state.newMove
+    move.heardMs = now()
+    state.newMove = move
+}
+
+// DP1: the opposite direction or a stop, received before the new move has shown up in the position reports, belongs to the previous move
+private boolean isLateCommandMessage(final int value) {
+    String direction = state.newMove?.direction
+    boolean late = value == getDpCommandStop() || value == (direction == 'closing' ? getDpCommandOpen() : getDpCommandClose())
+    if (late) { logDebug "ignoring a late message from the previous move (DP1 = ${value}), the blind is ${direction}" }
+    return late
+}
+
+// returns true when the position report still belongs to the previous move
+private boolean isLatePositionReport(final int position) {
+    Map move = state.newMove
+    if (move == null) { return false }
+    int last = move.last as int
+    boolean fits = move.direction == 'closing' ? position < last : position > last
+    if (fits || (position == last && isAtTarget(position))) {
+        state.remove('newMove')
+        state.moveStart = last
+        state.lastReportMs = null
+        return false
+    }
+    logDebug "position ${position}% is a late report from the previous move, the blind is ${move.direction}"
+    move.last = position
+    state.newMove = move
+    return true
+}
+
+private boolean isNewMoveStillWaiting() {
+    Map move = state.newMove
+    if (move == null) { return false }
+    long nowMs = now()
+    long age = nowMs - (move.startMs as long)
+    return age < NEW_MOVE_MAX_MS && (age < NEW_MOVE_MIN_MS || nowMs - (move.heardMs as long) < NEW_MOVE_SILENCE_MS)
 }
 
 private void noteMotorQuery() {
@@ -1444,6 +1512,15 @@ void push(final BigDecimal buttonNumber) {
 
 // scheduled from restartPositionReportTimeout()
 void endOfMovement() {
+    if (isNewMoveStillWaiting()) {
+        runInMillis(3000, 'endOfMovement', [overwrite: true])
+        return
+    }
+    Integer lastReported = state.newMove?.last as Integer
+    state.remove('newMove')
+    if (lastReported != null && lastReported != (device.currentValue('position', true) as Integer)) {
+        updatePosition(lastReported)        // no sign of the new move: the last report of the previous one is where the blind is
+    }
     logDebug 'endOfMovement(): no position report for a while, the blind has stopped'
     state.remove('moveStart')
     state.remove('lastReportMs')
