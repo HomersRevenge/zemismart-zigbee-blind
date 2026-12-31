@@ -70,7 +70,8 @@
  *                                  counters commandsMissed, commandsFixed, timesStuck, timesFreed, timesFlooded and the text lastFault; new command resetCounters.
  * 3.6.1-hr3 (2026-12-31) [HomersRevenge] - the three trial versions above under their final name, 'Community Fixes';
  *                                  a command sent while the motor is still sending its reports from the previous move (some send one every 2.4 seconds, for up to a
- *                                  minute) no longer ends in the old state: those late reports are held back until the reports of the new move arrive.
+ *                                  minute) no longer ends in the old state: those late reports are held back until the reports of the new move arrive;
+ *                                  a refresh of a closed (or open) blind no longer shows 'closing' (or 'opening') for a moment.
  *
  *                                TODO: https://github.com/Koenkk/zigbee2mqtt/issues/17436#issuecomment-1537534974  - ZM25TQ calibration commands 
  *                                TODO: evaluate whether adding retries for setPos is possible : https://community.hubitat.com/t/release-zemismart-zigbee-blind-driver/67525/371?u=kkossev
@@ -593,7 +594,7 @@ void parseSetDataResponse(final Map descMap) {
                 if (isZM16B()) {
                     handleMotorHint('opening')
                 }
-                else {
+                else if (!isAlreadyThere('open')) {
                     updateWindowShadeOpening()
                     restartStopDetectionFromMotor()
                 }
@@ -612,7 +613,7 @@ void parseSetDataResponse(final Map descMap) {
                 if (isZM16B()) {
                     handleMotorHint('closing')
                 }
-                else {
+                else if (!isAlreadyThere('closed')) {
                     updateWindowShadeClosing()
                     restartStopDetectionFromMotor()
                 }
@@ -1167,6 +1168,15 @@ private boolean isLateCommandMessage(final int value) {
     boolean late = value == getDpCommandStop() || value == (direction == 'closing' ? getDpCommandOpen() : getDpCommandClose())
     if (late) { logDebug "ignoring a late message from the previous move (DP1 = ${value}), the blind is ${direction}" }
     return late
+}
+
+// The motor repeats its last open/close command (DP1) whenever it is asked for its state, e.g. by a refresh: not a movement if it is there already
+private boolean isAlreadyThere(final String endState) {
+    int position = (device.currentValue('position', true) ?: 0) as int
+    boolean there = device.currentValue('windowShade', true) == endState &&
+        (endState == 'closed' ? position <= ((settings?.maxClosedPosition ?: 0) as int) : position >= ((settings?.minOpenPosition ?: 100) as int))
+    if (there) { logDebug "ignoring the repeated command from the motor: the blind is already ${endState}" }
+    return there
 }
 
 // returns true when the position report still belongs to the previous move
