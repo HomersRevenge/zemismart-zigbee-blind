@@ -56,6 +56,20 @@
  *                                  ZM16B _TZE284_3mzb0sdz: DP3 is not a position, waits for the final DP8 position; added _TZE284_libht6ua fingerprint
  * 3.6.1-hr2 (2026-12-25) [HomersRevenge] - setPosition()/setLevel() always send the command to the motor, even when the stored position is already within 1%
  *                                  (a stale stored position made e.g. Alexa 0% do nothing)
+ * 3.6.1-hr3 (2026-12-31) [HomersRevenge] - ZM16B _TZE284_3mzb0sdz only: a DP1 open/close message that does not match a command just sent
+ *                                  from the hub must stand for 3 seconds before it is shown, and is dropped if the motor reports a stop or a position first
+ *                                  (false 'opening' during or after a close); DP1 replies to refresh/mode/direction messages are not treated as movement;
+ *                                  a motor Stop no longer shows the old stored position before the final one arrives; at least 30 s allowed for a move.
+ *                                  a close sent to a blind that is already closed (or an open to one already open) is no longer shown as movement;
+ *                                  added the missing logsOff(), so debug logging really turns off after 24 hours.
+ *                                  ZM16B: a move command that gets no answer from the motor is sent again 10, 30 and 60 seconds after the first try;
+ *                                  a motor stuck re-sending one message is ignored and freed by sending the Zigbee Default Response it is waiting for (method and
+ *                                  idea from dJOS's 'Moes ZC-LS02 Blind' driver, https://github.com/dJOS1475/hubitat , Apache License 2.0, reworked here);
+ *                                  new attribute motorStatus: ok / not responding / stuck / flooding;
+ *                                  counters commandsMissed, commandsFixed, timesStuck, timesFreed, timesFlooded and the text lastFault; new command resetCounters.
+ *                                  a command sent while the motor is still sending its reports from the previous move (some send one every 2.4 seconds, for up to a
+ *                                  minute) no longer ends in the old state: those late reports are held back until the reports of the new move arrive;
+ *                                  a refresh of a closed (or open) blind no longer shows 'closing' (or 'opening') for a moment.
  *
  *                                TODO: https://github.com/Koenkk/zigbee2mqtt/issues/17436#issuecomment-1537534974  - ZM25TQ calibration commands 
  *                                TODO: evaluate whether adding retries for setPos is possible : https://community.hubitat.com/t/release-zemismart-zigbee-blind-driver/67525/371?u=kkossev
@@ -63,10 +77,11 @@
 
 //import hubitat.helper.HexUtils
 import groovy.transform.Field
+import java.util.concurrent.ConcurrentHashMap
 import hubitat.zigbee.zcl.DataType
 
 private String textVersion() {
-    return '3.6.1-hr2 - 2026-12-25'
+    return '3.6.1-hr3 - 2026-12-31'
 }
 
 private String textCopyright() {
@@ -91,6 +106,13 @@ metadata {
         attribute 'targetPosition', 'number'
         attribute 'healthStatus', 'enum', ['unknown', 'offline', 'online']
         attribute 'rtt', 'number'
+        attribute 'motorStatus', 'enum', ['ok', 'not responding', 'stuck', 'flooding']
+        attribute 'commandsMissed', 'number'        // ZM16B: no answer within 10 seconds
+        attribute 'commandsFixed', 'number'         // ZM16B: answered after being sent again
+        attribute 'timesStuck', 'number'
+        attribute 'timesFreed', 'number'
+        attribute 'timesFlooded', 'number'
+        attribute 'lastFault', 'string'
 
         command 'configure', [[name: '*** will load all defaults! ***']]
         command 'push',      [[name: 'button number*', type: 'NUMBER', description: '1: Open, 2: Close, 3: Stop, 4: Step Open, 5: Step Close']]
@@ -102,9 +124,11 @@ metadata {
                 [name:'val', type: 'STRING', description: 'preference parameter value', constraints: ['STRING']]
         ]
         command 'ping'
+        command 'resetCounters'
 
         if (_DEBUG == true) {
             command 'test', [[name: 'test', type: 'STRING', description: 'test']]
+        }
         }
 
         fingerprint profileId:'0104', endpointId:'01', inClusters:'0000,0004,0005,EF00', outClusters:'0019',      model:'mcdj3aq', manufacturer:'_TYST11_wmcdj3aq', deviceJoinName: 'Zemismart Zigbee Blind'             // direction is reversed ? // Stop and Close inverted or not?
@@ -216,6 +240,8 @@ metadata {
         input('maxClosedPosition', 'number', title: 'Max Closed Position', description: 'The max position value that window shade state should be set to closed', required: true, defaultValue: 1)
         input('minOpenPosition', 'number', title: 'Min Open Position', description: 'The min position value that window shade state should be set to open', required: true, defaultValue: 99)
         input('defaultStepAmount', 'number', title: 'Default Step Amount', description: 'The default step amount', required: true, defaultValue: 10)
+        input('resendCommands', 'bool', title: 'Send a command again if the blind does not answer', description: '<span style="color:#ff8c00"><b>IMPORTANT: when this is on, turn OFF "Enable command retry logic" at the bottom of this page, so that only one of them repeats commands.</b></span><br>ZM16B motor only', required: true, defaultValue: true)
+        input('freeStuckMotor', 'bool', title: 'Try to free a motor that keeps sending the same message', required: true, defaultValue: true)
         input('advancedOptions', 'bool', title: 'Show Advanced options', description: 'These advanced options should have been already set correctly for your device/model when device was Configred', required: true, defaultValue: false)
         if (advancedOptions == true) {
             input('invertPosition', 'bool', title: 'Invert position reporting', description: 'Some devices report the position 0..100 inverted', required: true, defaultValue: false)
@@ -393,6 +419,10 @@ void configure(boolean fullInit = true) {
     sendEvent(name: 'numberOfButtons', value: 5, type: 'digital')
     sendEvent(name: 'targetPosition', value: 50, type: 'digital')
     unschedule()    // added 2022/12/10
+    state.remove('motorHint')       // its timer has just been removed
+    state.remove('motorHintMs')
+    state.remove('pendingCommand')
+    state.remove('newMove')
 
     // Must run async otherwise, one will block the other
     runIn(1, 'setMode')
@@ -444,6 +474,7 @@ void setDirection() {
         int directionValue = (settings?.direction ?: DEFAULT_DIRECTION) as int
         logDebug("setDirection: directionText=${DIRECTION_MAP[directionValue]}, directionValue=${directionValue}")
         int dpDirection = isZM16B() ? DP_ID_ZM16B_DIRECTION : DP_ID_DIRECTION
+        noteMotorQuery()
         sendTuyaCommand(dpDirection, DP_TYPE_ENUM, directionValue, 2)
         return
     }
@@ -458,6 +489,7 @@ void setMode() {
     if (settings?.mode != null) {
         int modeValue = (settings?.mode ?: DEFAULT_MODE) as int
         logDebug("setMode: modeText=${MODE_MAP[modeValue]}, modeValue=${modeValue}")
+        noteMotorQuery()
         sendTuyaCommand(DP_ID_MODE, DP_TYPE_ENUM, modeValue, 2)
     }
     else {
@@ -503,6 +535,7 @@ void setMode() {
 
 void parse(String description) {
     checkDriverVersion()    // added 03/08/2025
+    if (isRepeatedMessage(description)) { return }      // before anything is saved, so that a flood does not load the hub
     if (state.stats != null) { state.stats?.rxCtr= (state.stats?.rxCtr ?: 0) + 1 } else { state.stats = [:] }  // updateRxStats(state) // +1 ms
     if (state.lastRx != null) { state.lastRx?.timeStamp = unix2formattedDate(now()) } else { state.lastRx = [:] }
     unscheduleCommandTimeoutCheck()
@@ -643,23 +676,41 @@ void parseSetDataResponse(final Map descMap) {
     int dp = zigbee.convertHexToInt(data[2])
     int dataValue = zigbee.convertHexToInt(data[6..-1].join())
     logDebug "motor message DP${dp} = ${dataValue}"
+    if (dp in [DP_ID_COMMAND, DP_ID_ZM16B_CURRENT_POSITION, DP_ID_ZM16B_TARGET_POSITION]) { noteMotorAnswer() }
+    if (state.newMove != null) {
+        noteNewMoveHeard()
+        if (dp == DP_ID_COMMAND && isLateCommandMessage(dataValue)) { return }
+    }
     switch (dp) {
         case 0x01 :      // DP_ID_COMMAND
             if (dataValue == getDpCommandOpen()) {        // OPEN - typically 0x00
                 logDebug("parse (01): opening (DP=1, data=${dataValue})")
-                updateWindowShadeOpening()
-                restartStopDetectionFromMotor()
+                if (isZM16B()) {
+                    handleMotorHint('opening')
+                }
+                else if (!isAlreadyThere('open')) {
+                    updateWindowShadeOpening()
+                    restartStopDetectionFromMotor()
+                }
             }
             else if (dataValue == getDpCommandStop()) {    // STOP - typically 0x01
                 logDebug("parse (01): stopping (DP=1, data=${dataValue})")
                 state.stopPendingMs = now()         // the motor usually sends its final position right after this
-                updateWindowShadeArrived((device.currentValue('position', true) ?: 0) as int)
+                cancelMotorHint('the motor reported a stop')
+                if (!isZM16B()) {                   // ZM16B: the stored position is still the one from before the move, so wait for the final one
+                    updateWindowShadeArrived((device.currentValue('position', true) ?: 0) as int)
+                }
                 scheduleStopDetection(3000L)        // if no final position comes, keep the state shown now
             }
             else if (dataValue == getDpCommandClose()) {   // CLOSE - typically 0x02
                 logDebug("parse (01): closing (DP=1, data=${dataValue})")
-                updateWindowShadeClosing()
-                restartStopDetectionFromMotor()
+                if (isZM16B()) {
+                    handleMotorHint('closing')
+                }
+                else if (!isAlreadyThere('closed')) {
+                    updateWindowShadeClosing()
+                    restartStopDetectionFromMotor()
+                }
             }
             else if (dataValue == DP_COMMAND_CONTINUE) {   // CONTINUE - 0x03
                 logDebug("parse (01): continuing (DP=1, data=${dataValue})")
@@ -783,6 +834,7 @@ void parseSetDataResponse(final Map descMap) {
                         dataValue = 100 - dataValue
                     }
                     logDebug("parse (08): ZM16B current position=${dataValue}")
+                    cancelMotorHint('the motor reported its position')
                     restartPositionReportTimeout()
                     if (updateWindowShadeFromReport(dataValue)) {
                         updatePosition(dataValue)
@@ -1016,6 +1068,7 @@ private boolean updateWindowShadeFromReport(final int position) {
         updateWindowShadeArrived(position)
         return true
     }
+    if (isLatePositionReport(position)) { return false }
     Integer lastPosition = device.currentValue('position') as Integer
     String currentState = device.currentValue('windowShade') ?: 'unknown'
     logDebug "position report ${position}% (was ${lastPosition}%, state ${currentState})"
@@ -1087,6 +1140,167 @@ private boolean updateWindowShadeFromReport(final int position) {
     }
     scheduleStopDetection()
     return true
+}
+
+// ZM16B: DP1 = open/close is not proof of movement. The motor also repeats it in reply to settings messages and sometimes at the end
+// of a move, followed about 1 second later by its position and/or a stop. Real moves are shown at once when they match a command just
+// sent from the hub; anything else (hand-held remote, or a false message) is shown only if it still stands after ZM16B_HINT_HOLD_MS.
+@Field static final int ZM16B_HINT_HOLD_MS = 3000           // false messages are followed by a stop/position within about 1.6 s
+@Field static final int ZM16B_HUB_COMMAND_MS = 5000         // a DP1 message this soon after a matching hub command is its echo
+@Field static final int ZM16B_QUERY_MS = 10000              // DP1 replies to refresh/mode/direction messages arrive within this time
+@Field static final int ZM16B_MIN_MOVE_TIMEOUT_MS = 30000   // this motor reports its position only at the end of the move
+
+private void handleMotorHint(final String direction) {
+    long nowMs = now()
+    String shade = device.currentValue('windowShade', true) ?: 'unknown'
+    if ((direction == 'closing' && shade == 'closed') || (direction == 'opening' && shade == 'open')) {
+        // The motor repeats the command back even when it has nowhere to go, and then never reports a position.
+        int position = (device.currentValue('position', true) ?: 0) as int
+        if (direction == 'closing' ? position <= 0 : position >= 100) {
+            cancelMotorHint("already ${shade}")
+            logDebug "ignoring motor '${direction}' message: the blind is already ${shade}"
+            return
+        }
+    }
+    if ((device.currentValue('windowShade', true) ?: 'unknown') == direction) {
+        cancelMotorHint("already ${direction}")
+        restartStopDetectionFromMotor()
+        return
+    }
+    if (state.hubCommandDirection == direction && nowMs - ((state.hubCommandMs ?: 0) as long) < ZM16B_HUB_COMMAND_MS) {
+        cancelMotorHint('matches the command just sent')
+        showMotorHint(direction)
+        return
+    }
+    if (nowMs - ((state.motorQueryMs ?: 0) as long) < ZM16B_QUERY_MS) {
+        logDebug "ignoring motor '${direction}' message: it is a reply to a settings or refresh message"
+        return
+    }
+    if (state.motorHint == direction && nowMs - ((state.motorHintMs ?: 0) as long) < ZM16B_HINT_HOLD_MS + 1000) {
+        return      // a repeat of the same message: the check is already scheduled
+    }
+    state.motorHint = direction
+    state.motorHintMs = nowMs
+    logDebug "motor says '${direction}': waiting ${ZM16B_HINT_HOLD_MS} ms before showing it"
+    runInMillis(ZM16B_HINT_HOLD_MS, 'confirmMotorHint', [overwrite: true])
+}
+
+// scheduled from handleMotorHint()
+void confirmMotorHint() {
+    String direction = state.motorHint
+    state.remove('motorHint')
+    state.remove('motorHintMs')
+    if (direction != null) {
+        logDebug "motor '${direction}' message confirmed"
+        showMotorHint(direction)
+    }
+}
+
+private void showMotorHint(final String direction) {
+    if (direction == 'opening') {
+        updateWindowShadeOpening()
+    }
+    else {
+        updateWindowShadeClosing()
+    }
+    restartStopDetectionFromMotor()
+}
+
+private void cancelMotorHint(final String reason) {
+    if (state.motorHint != null) {
+        logDebug "dropping motor '${state.motorHint}' message: ${reason}"
+        state.remove('motorHint')
+        state.remove('motorHintMs')
+        unschedule('confirmMotorHint')
+    }
+}
+
+// scheduled from updated(), 24 hours after debug logging is turned on
+void logsOff() {
+    log.info "${device.displayName} debug logging turned off"
+    device.updateSetting('enableDebugLog', [value: 'false', type: 'bool'])
+}
+
+private void noteHubCommand(final String direction) {
+    if (isZM16B()) {
+        cancelMotorHint('a new command was sent')
+        state.remove('stopPendingMs')
+        state.hubCommandDirection = direction
+        state.hubCommandMs = now()
+    }
+    else {
+        startNewMove(direction)
+    }
+}
+
+// Some motors (seen with _TZE284_libht6ua) queue their messages and send only one every 2.4 seconds, so after a move they keep sending
+// for up to a minute. A new command is carried out at once, but its position reports wait behind the old ones. Until the first report that
+// fits the new move arrives, the old reports are only remembered, and the move is not ended as long as the motor keeps sending.
+@Field static final int NEW_MOVE_MIN_MS = 15000        // wait at least this long for the first report
+@Field static final int NEW_MOVE_SILENCE_MS = 8000      // no message for this long: nothing is waiting in the motor any more
+@Field static final int NEW_MOVE_MAX_MS = 180000
+
+private void startNewMove(final String direction) {
+    if (direction == null || isZM85EL() || isAM43()) {
+        state.remove('newMove')
+        return
+    }
+    int last = (state.newMove?.last != null ? state.newMove.last : (device.currentValue('position', true) ?: 0)) as int
+    state.newMove = [direction: direction, last: last, startMs: now(), heardMs: now()]
+    state.remove('stopPendingMs')
+}
+
+private void noteNewMoveHeard() {
+    Map move = state.newMove
+    move.heardMs = now()
+    state.newMove = move
+}
+
+// DP1: the opposite direction or a stop, received before the new move has shown up in the position reports, belongs to the previous move
+private boolean isLateCommandMessage(final int value) {
+    String direction = state.newMove?.direction
+    boolean late = value == getDpCommandStop() || value == (direction == 'closing' ? getDpCommandOpen() : getDpCommandClose())
+    if (late) { logDebug "ignoring a late message from the previous move (DP1 = ${value}), the blind is ${direction}" }
+    return late
+}
+
+// The motor repeats its last open/close command (DP1) whenever it is asked for its state, e.g. by a refresh: not a movement if it is there already
+private boolean isAlreadyThere(final String endState) {
+    int position = (device.currentValue('position', true) ?: 0) as int
+    boolean there = device.currentValue('windowShade', true) == endState &&
+        (endState == 'closed' ? position <= ((settings?.maxClosedPosition ?: 0) as int) : position >= ((settings?.minOpenPosition ?: 100) as int))
+    if (there) { logDebug "ignoring the repeated command from the motor: the blind is already ${endState}" }
+    return there
+}
+
+// returns true when the position report still belongs to the previous move
+private boolean isLatePositionReport(final int position) {
+    Map move = state.newMove
+    if (move == null) { return false }
+    int last = move.last as int
+    boolean fits = move.direction == 'closing' ? position < last : position > last
+    if (fits || (position == last && isAtTarget(position))) {
+        state.remove('newMove')
+        state.moveStart = last
+        state.lastReportMs = null
+        return false
+    }
+    logDebug "position ${position}% is a late report from the previous move, the blind is ${move.direction}"
+    move.last = position
+    state.newMove = move
+    return true
+}
+
+private boolean isNewMoveStillWaiting() {
+    Map move = state.newMove
+    if (move == null) { return false }
+    long nowMs = now()
+    long age = nowMs - (move.startMs as long)
+    return age < NEW_MOVE_MAX_MS && (age < NEW_MOVE_MIN_MS || nowMs - (move.heardMs as long) < NEW_MOVE_SILENCE_MS)
+}
+
+private void noteMotorQuery() {
+    if (isZM16B()) { state.motorQueryMs = now() }
 }
 
 // For motor status messages that are not position reports: only (re)arm a short stop check while the blind is moving.
@@ -1199,6 +1413,7 @@ void refresh() {
     checkDriverVersion()
     if (getModel()  == 'TS0601') {
         logDebug 'refresh(): queryAllTuyaDP()'
+        noteMotorQuery()
         sendZigbeeCommands(zigbee.command(0xEF00, 0x03))
     }
     else {
@@ -1214,6 +1429,7 @@ void close() {  // 0 %
     }
     else {
         state.target = 0
+        noteHubCommand('closing')
         state.isTargetRcvd = true
         sendEvent(name: 'targetPosition', value: 0, type: 'digital')
         restartPositionReportTimeout()
@@ -1226,7 +1442,7 @@ void close() {  // 0 %
             setPosition(0)
         }
         else {
-            sendTuyaCommand(DP_ID_COMMAND, DP_TYPE_ENUM, dpCommandClose, 2)
+            sendMoveCommand(DP_ID_COMMAND, DP_TYPE_ENUM, dpCommandClose, 2)
         }
     }
 }
@@ -1238,6 +1454,7 @@ void open() {   // 100 %
     }
     else {
         state.target = 100
+        noteHubCommand('opening')
         state.isTargetRcvd = true
         sendEvent(name: 'targetPosition', value: 100, type: 'digital')
         restartPositionReportTimeout()
@@ -1250,7 +1467,7 @@ void open() {   // 100 %
             setPosition(100)
         }
         else {
-            sendTuyaCommand(DP_ID_COMMAND, DP_TYPE_ENUM, dpCommandOpen, 2)
+            sendMoveCommand(DP_ID_COMMAND, DP_TYPE_ENUM, dpCommandOpen, 2)
         }
     }
 }
@@ -1279,6 +1496,9 @@ void startPositionChange(final String state) {
 
 void stopPositionChange() {
     int dpCommandStop = getDpCommandStop()
+    noteReplacedCommand()
+    forgetPendingCommand()
+    noteHubCommand(null)
     logDebug "sending command stopPositionChange (${dpCommandStop})"
     restartPositionReportTimeout()
     state.target = INVALID_POSITION
@@ -1307,6 +1527,8 @@ void setPosition(BigDecimal positionParam) {
     // The command is always sent: the stored position can be stale (e.g. the blind was moved while a report was missed),
     // and skipping it made 'set to 0%' do nothing when the hub already thought the blind was at 0-1%.
     // If the blind really is there already, the motor simply does not move and the report timeout settles the state.
+    int storedPosition = (device.currentValue('position') ?: 0) as int
+    noteHubCommand(position > storedPosition ? 'opening' : (position < storedPosition ? 'closing' : (position == 0 ? 'closing' : (position == 100 ? 'opening' : null))))
     updateWindowShadeMoving(position)
     logDebug("setPosition: target is ${position}, currentPosition=${device.currentValue('position')}")
     if (invertPosition == true) {
@@ -1315,12 +1537,13 @@ void setPosition(BigDecimal positionParam) {
     restartPositionReportTimeout()
     state.isTargetRcvd = false
     int dpTargetPosition = isZM16B() ? DP_ID_ZM16B_TARGET_POSITION : DP_ID_TARGET_POSITION
-    sendTuyaCommand(dpTargetPosition, DP_TYPE_VALUE, position.intValue(), 8)
+    sendMoveCommand(dpTargetPosition, DP_TYPE_VALUE, position.intValue(), 8)
 }
 
 void restartPositionReportTimeout() {
     int timeout = settings?.positionReportTimeout as Integer
     if (timeout > 100) { // milliseconds
+        if (isZM16B()) { timeout = Math.max(timeout, ZM16B_MIN_MOVE_TIMEOUT_MS) }
         runInMillis(timeout, endOfMovement, [overwrite: true])
     }
     else {
@@ -1393,6 +1616,15 @@ void push(final BigDecimal buttonNumber) {
 
 // scheduled from restartPositionReportTimeout()
 void endOfMovement() {
+    if (isNewMoveStillWaiting()) {
+        runInMillis(3000, 'endOfMovement', [overwrite: true])
+        return
+    }
+    Integer lastReported = state.newMove?.last as Integer
+    state.remove('newMove')
+    if (lastReported != null && lastReported != (device.currentValue('position', true) as Integer)) {
+        updatePosition(lastReported)        // no sign of the new move: the last report of the previous one is where the blind is
+    }
     logDebug 'endOfMovement(): no position report for a while, the blind has stopped'
     state.remove('moveStart')
     state.remove('lastReportMs')
@@ -1417,6 +1649,180 @@ private void sendTuyaCommand(int dp, int dpType, int fnCmd, int fnCmdLength) {
     sendZigbeeCommands(zigbee.command(CLUSTER_TUYA, ZIGBEE_COMMAND_SET_DATA, message))
 }
 
+// ZM16B: now and then a command gets no answer and the blind does not move. Send it again a few times; repeating the same target is harmless.
+@Field static final List<Integer> RESEND_AFTER_SECONDS = [10, 20, 30]      // some answers take about 10 seconds
+
+private void sendMoveCommand(int dp, int dpType, int fnCmd, int fnCmdLength) {
+    noteReplacedCommand()
+    sendTuyaCommand(dp, dpType, fnCmd, fnCmdLength)
+    if (isZM16B() && settings?.resendCommands != false) {
+        state.pendingCommand = [dp: dp, type: dpType, value: fnCmd, length: fnCmdLength, resends: 0]
+        runIn(RESEND_AFTER_SECONDS[0], 'checkCommandAnswered', [overwrite: true])
+    }
+    else {
+        forgetPendingCommand()
+    }
+}
+
+// a missed command that was followed by another one (or a stop) before the motor answered
+private void noteReplacedCommand() {
+    if (state.pendingCommand?.missed == true) { noteFault('command missed, then replaced by a newer one') }
+}
+
+private void forgetPendingCommand() {
+    if (state.pendingCommand != null) {
+        state.remove('pendingCommand')
+        unschedule('checkCommandAnswered')
+    }
+}
+
+// any command echo or position report proves that the motor is listening
+private void noteMotorAnswer() {
+    if (!isZM16B()) { return }
+    Map pending = state.pendingCommand
+    if (pending?.missed == true) {
+        addToCounter('commandsFixed')
+        noteFault("command missed, answered on try ${(pending.resends as int) + 1}")
+    }
+    forgetPendingCommand()
+    if (device.currentValue('motorStatus') == 'not responding') { updateMotorStatus('ok') }
+}
+
+// scheduled from sendMoveCommand()
+void checkCommandAnswered() {
+    Map pending = state.pendingCommand
+    if (pending == null) { return }
+    int resends = (pending.resends ?: 0) as int
+    if (resends >= RESEND_AFTER_SECONDS.size()) {
+        state.remove('pendingCommand')
+        if (isAtTarget((device.currentValue('position', true) ?: 0) as int)) {
+            logDebug 'no answer to the last command, but the blind should already be there'
+            return
+        }
+        logAlert "the blind did not answer after ${resends + 1} tries"
+        noteFault("command missed, no answer after ${resends + 1} tries")
+        updateMotorStatus('not responding')
+        return
+    }
+    logInfo "no answer from the blind, sending the command again (${resends + 1} of ${RESEND_AFTER_SECONDS.size()})"
+    if (resends == 0 && !isAtTarget((device.currentValue('position', true) ?: 0) as int)) {
+        pending.missed = true
+        addToCounter('commandsMissed')
+    }
+    pending.resends = resends + 1
+    state.pendingCommand = pending
+    state.hubCommandMs = now()              // so that the late echo is still recognised as ours
+    restartPositionReportTimeout()
+    sendTuyaCommand(pending.dp as int, pending.type as int, pending.value as int, pending.length as int)
+    int next = resends + 1 < RESEND_AFTER_SECONDS.size() ? RESEND_AFTER_SECONDS[resends + 1] : 30
+    runIn(next, 'checkCommandAnswered', [overwrite: true])
+}
+
+private void addToCounter(final String name) {
+    int count = ((device.currentValue(name, true) ?: 0) as int) + 1
+    sendEvent(name: name, value: count, descriptionText: "${device.displayName} ${name} is ${count}")
+}
+
+private void noteFault(final String text) {
+    sendEvent(name: 'lastFault', value: "${new Date().format('yyyy-MM-dd HH:mm', location.timeZone)} ${text}", descriptionText: "${device.displayName} ${text}")
+}
+
+void resetCounters() {
+    if (isZM16B()) { ['commandsMissed', 'commandsFixed'].each { sendEvent(name: it, value: 0) } }
+    ['timesStuck', 'timesFreed', 'timesFlooded'].each { sendEvent(name: it, value: 0) }
+    sendEvent(name: 'lastFault', value: 'none')
+}
+
+private void updateMotorStatus(final String status) {
+    if (device.currentValue('motorStatus') != status) {
+        sendEvent(name: 'motorStatus', value: status, descriptionText: "${device.displayName} motor is ${status}")
+    }
+}
+
+// A Tuya motor can get stuck sending one message about every 0.7 seconds, for hours, because it missed the Zigbee Default Response to it.
+// Such repeats are identical, including the message number, which a normal message never is. They are dropped here, and each one is answered
+// with a Default Response. Hubitat does not tell the driver which sequence number the motor is waiting for, so the numbers are tried in turn,
+// one for each repeat: it stops by itself as soon as the motor is free.
+@Field static final ConcurrentHashMap<String, Map> TRAFFIC = new ConcurrentHashMap<String, Map>()   // in memory only: nothing is saved per message
+@Field static final long REPEAT_WINDOW_MS = 60000
+@Field static final int REPEATS_BEFORE_FREEING = 4
+@Field static final int REPEATS_BEFORE_WARNING = 10
+@Field static final int FREEING_TRIES = 768                 // three times through all 256 numbers
+@Field static final int FREEING_PAUSE_REPEATS = 5000        // then wait for this many repeats (about an hour) before trying again
+@Field static final int FLOOD_PER_MINUTE = 40               // different messages: a normal move sends only a few
+
+private boolean isRepeatedMessage(final String description) {
+    if (description == null) { return false }
+    long nowMs = now()
+    String id = "${device.id}".toString()
+    Map t = TRAFFIC[id]
+    if (t == null) {
+        t = [seen: [:], minuteMs: nowMs, count: 0]
+        TRAFFIC[id] = t
+    }
+    if (nowMs - (t.minuteMs as long) >= 60000) {
+        if ((t.count as int) < FLOOD_PER_MINUTE && device.currentValue('motorStatus') == 'flooding') { updateMotorStatus('ok') }
+        t.minuteMs = nowMs
+        t.count = 0
+    }
+    // Only Tuya data reports carry a message number, so only those can be recognised as repeats
+    List<String> f = description.tokenize(' ')
+    if (f.size() >= 14 && f[0] == 'catchall:' && f[2] == 'EF00' && f[11] in ['01', '02']) {
+        t.seen = (t.seen as Map).findAll { key, value -> nowMs - (value.lastMs as long) < REPEAT_WINDOW_MS }
+        Map entry = t.seen[description]
+        if (entry != null) {
+            entry.lastMs = nowMs
+            entry.repeats = (entry.repeats as int) + 1
+            handleRepeat(entry, f[11], f[13])
+            return true
+        }
+        t.seen[description] = [lastMs: nowMs, repeats: 0, tries: 0]
+        if (device.currentValue('motorStatus') == null) { updateMotorStatus('ok') }     // show the line from the first normal message on
+        if (device.currentValue('timesStuck') == null) { resetCounters() }
+    }
+    t.count = (t.count as int) + 1
+    if ((t.count as int) == FLOOD_PER_MINUTE) {
+        logAlert "the motor has sent ${FLOOD_PER_MINUTE} different messages within a minute, the latest is ${description}"
+        state.lastFlood = [when: unix2formattedDate(nowMs), message: description]
+        updateMotorStatus('flooding')
+        addToCounter('timesFlooded')
+        noteFault('motor sending too many messages')
+    }
+    return false
+}
+
+private void handleRepeat(final Map entry, final String command, final String payload) {
+    int repeats = entry.repeats as int
+    if (repeats == REPEATS_BEFORE_WARNING) {
+        logAlert "the motor is stuck sending the same message: ${payload}"
+        updateMotorStatus('stuck')
+        addToCounter('timesStuck')
+        noteFault('motor stuck repeating one message')
+    }
+    if (repeats >= REPEATS_BEFORE_WARNING && repeats % 10 == 0) {
+        state.lastStuck = [last: unix2formattedDate(now()), repeats: repeats, message: payload]
+        runIn(30, 'checkMotorFree', [overwrite: true])      // runs only when the repeats have ended
+    }
+    if (repeats < REPEATS_BEFORE_FREEING || settings?.freeStuckMotor == false) { return }
+    if ((entry.tries as int) >= FREEING_TRIES && repeats % FREEING_PAUSE_REPEATS == 0) { entry.tries = 0 }
+    if ((entry.tries as int) < FREEING_TRIES) {
+        String number = zigbee.convertToHexString((entry.tries as int) % 256, 2)
+        entry.tries = (entry.tries as int) + 1
+        // 10 = frame control, message number, 0B = Default Response, the command being answered, 00 = success
+        sendZigbeeCommands(["he raw 0x${device.deviceNetworkId} 1 0x01 0xEF00 {10 ${number} 0B ${command} 00}".toString()])
+    }
+}
+
+// scheduled from handleRepeat()
+void checkMotorFree() {
+    if (device.currentValue('motorStatus') == 'stuck') {
+        logInfo "the motor has stopped repeating itself (${state.lastStuck?.repeats} repeats)"
+        updateMotorStatus('ok')
+        if (settings?.freeStuckMotor != false) { addToCounter('timesFreed') }
+        noteFault("motor was stuck, free again after ${state.lastStuck?.repeats} repeats")
+    }
+}
+
 private String randomPacketId() {
     return zigbee.convertToHexString(new Random().nextInt(65536), 4)
 }
@@ -1434,6 +1840,9 @@ private void logDebug(final String text) {
     }
     log.debug "${device.displayName} " + text
 }
+
+// always shown, also when debug logging is off
+private void logAlert(final String text) { log.warn "${device.displayName} " + text }
 
 private void logWarn(final String text) {
     if (!enableDebugLog) {
